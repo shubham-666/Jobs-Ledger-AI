@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ from app.services import (
     durable_workflow,
     email_intelligence,
     job_quality,
+    live_job_discovery,
     monitoring,
     notifications,
     privacy_control,
@@ -370,6 +371,69 @@ def api_list_jobs(db: Session = Depends(get_db)):
         }
         for j in jobs
     ]
+
+
+class LiveDiscoverInput(BaseModel):
+    query: str = "Python Backend"
+    location: str = "India"
+    limit: int = 8
+
+
+@router.post("/jobs/discover-live")
+def api_discover_live_jobs(body: LiveDiscoverInput, db: Session = Depends(get_db)):
+    return live_job_discovery.discover_live_jobs_from_internet(
+        db, query=body.query, location=body.location, limit=body.limit
+    )
+
+
+@router.post("/documents/screen")
+async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Upload and screen a PDF/DOCX/TXT resume safely with text extraction and prompt-injection scanning."""
+    filename = file.filename or "resume.pdf"
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in ("pdf", "docx", "txt"):
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload PDF, DOCX, or TXT.")
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    from pathlib import Path
+    import tempfile
+    extracted_text = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
+            tmp.write(raw_bytes)
+            tmp_path = tmp.name
+        if ext == "pdf":
+            from pypdf import PdfReader
+            reader = PdfReader(tmp_path)
+            extracted_text = "\n".join(p.extract_text() or "" for p in reader.pages)
+        elif ext == "docx":
+            from docx import Document as DocxDocument
+            doc = DocxDocument(tmp_path)
+            extracted_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+        else:
+            extracted_text = raw_bytes.decode("utf-8", errors="ignore")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse {ext.upper()} resume: {exc}")
+    finally:
+        if "tmp_path" in locals() and Path(tmp_path).exists():
+            Path(tmp_path).unlink()
+
+    scan = security_defence.scan_and_wrap_untrusted_data(extracted_text, source_type="uploaded_resume")
+    known_skills = ["python", "java", "spring boot", "fastapi", "postgresql", "sql", "docker", "kubernetes", "react", "typescript", "next.js", "ai", "llm", "langgraph"]
+    found_skills = [s for s in known_skills if s in scan.sanitized_text.lower()]
+    return {
+        "ok": True,
+        "filename": filename,
+        "format": ext,
+        "word_count": len(scan.sanitized_text.split()),
+        "injection_detected": scan.injection_detected,
+        "extracted_skills": found_skills,
+        "qa_passed": len(scan.sanitized_text.strip()) > 30 and not scan.injection_detected,
+        "preview": scan.sanitized_text[:800],
+    }
 
 
 # --- F: Application Validation ---

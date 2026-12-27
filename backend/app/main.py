@@ -60,6 +60,17 @@ def create_app() -> FastAPI:
     frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
     if frontend_dir.exists() and (frontend_dir / "index.html").exists():
         app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
+    else:
+        @app.get("/")
+        def root_status():
+            return {
+                "service": settings.app_name,
+                "version": settings.app_version,
+                "environment": settings.environment,
+                "status": "ok",
+                "health": "/api/ops/health",
+                "docs": "/docs",
+            }
 
     return app
 
