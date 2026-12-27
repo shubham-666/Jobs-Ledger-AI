@@ -1,4 +1,4 @@
-# Jobs-Ledger-AI — Autonomous Career Management & Governance Platform
+# CareerPilot AI — Production Control & Governance Platform
 
 Full-stack implementation of the CareerPilot AI Master Requirements (A–M):
 

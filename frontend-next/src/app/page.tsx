@@ -271,6 +271,19 @@ export default function CareerPilotDashboard() {
               <button type="submit" disabled={loadingJobs}>
                 {loadingJobs ? "Discovering..." : "Discover Live Jobs"}
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  safeFetch("/api/applications/auto-prepare", { method: "POST" })
+                    .then((res) => {
+                      setStatusMsg(`Prepared ${res.prepared_count} eligible jobs (${res.permission_mode} mode).`);
+                      return refreshAll();
+                    })
+                    .catch((err: any) => setStatusMsg(err.message))
+                }
+              >
+                Auto-Prepare Eligible (&ge; 80%)
+              </button>
             </form>
             {linkedinLinks.length > 0 && (
               <div style={{ marginBottom: "1rem" }}>

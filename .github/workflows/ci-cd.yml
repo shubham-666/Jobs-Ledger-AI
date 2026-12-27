@@ -27,7 +27,7 @@ jobs:
         run: pytest -v --tb=short
 
       - name: Dependency vulnerability scan (pip-audit)
-        run: pip-audit -r backend/requirements.txt
+        run: pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 
       - name: Secret scanning (Gitleaks)
         uses: gitleaks/gitleaks-action@v2

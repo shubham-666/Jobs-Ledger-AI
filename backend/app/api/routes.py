@@ -386,6 +386,11 @@ def api_discover_live_jobs(body: LiveDiscoverInput, db: Session = Depends(get_db
     )
 
 
+@router.post("/applications/auto-prepare")
+def api_auto_prepare_eligible(db: Session = Depends(get_db)):
+    return live_job_discovery.auto_prepare_eligible_applications(db)
+
+
 @router.post("/documents/screen")
 async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Upload and screen a PDF/DOCX/TXT resume safely with text extraction and prompt-injection scanning."""
