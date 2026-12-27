@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+node_modules/
+frontend-next/.next/
+frontend-next/out/
+backups/
+documents/
+.env
+.env.local
+.vercel/

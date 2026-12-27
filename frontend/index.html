@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CareerPilot AI — Production Control &amp; Operations Console</title>
+  <meta name="description" content="Central automation control, permission governance, fraud detection, cost management, durable workflows, and privacy operations for CareerPilot AI.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">CP</span>
+        <div>
+          <h1>CareerPilot AI</h1>
+          <p class="subtitle">Production Control &amp; Governance Console</p>
+        </div>
+      </div>
+      <div class="status-strip" aria-live="polite">
+        <span id="global-status-badge" class="badge badge-neutral">Status: Loading</span>
+        <span id="mode-badge" class="badge badge-info">Mode: Supervised</span>
+        <span id="health-badge" class="badge badge-ok">System: Healthy</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs" id="main-tabs">
+      <div role="tablist" aria-label="CareerPilot Console Sections" class="tablist">
+        <button type="button" role="tab" id="tab-control" aria-selected="true" tabindex="0">Automation Control</button>
+        <button type="button" role="tab" id="tab-security" aria-selected="false" tabindex="-1">Permissions &amp; Security</button>
+        <button type="button" role="tab" id="tab-costs" aria-selected="false" tabindex="-1">Cost &amp; Budgets</button>
+        <button type="button" role="tab" id="tab-jobs" aria-selected="false" tabindex="-1">Jobs, Apps &amp; Docs</button>
+        <button type="button" role="tab" id="tab-ops" aria-selected="false" tabindex="-1">Email, Privacy &amp; Ops</button>
+      </div>
+
+      <!-- TAB 1: CENTRAL AUTOMATION CONTROL -->
+      <section role="tabpanel" id="panel-control" aria-labelledby="tab-control" tabindex="0">
+        <div class="panel-body">
+          <div class="control-bar card">
+            <div>
+              <h2>Central Automation Control</h2>
+              <p class="muted">Stopping automation prevents new external side effects and safely reconciles active operations.</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btn-start-all" class="btn btn-primary">Start All</button>
+              <button type="button" id="btn-pause-all" class="btn">Pause All</button>
+              <button type="button" id="btn-resume-all" class="btn">Resume All</button>
+              <button type="button" id="btn-stop-all" class="btn">Stop All</button>
+              <button type="button" id="btn-kill-switch" class="btn btn-danger">Emergency Kill Switch</button>
+              <button type="button" id="btn-reset-kill" class="btn" hidden>Reset Kill Switch</button>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="stat-card card">
+              <span class="stat-label">Active Workflows</span>
+              <strong id="stat-active-wf" class="stat-value">0</strong>
+            </div>
+            <div class="stat-card card">
+              <span class="stat-label">Pending Approvals</span>
+              <strong id="stat-pending-app" class="stat-value">0</strong>
+            </div>
+            <div class="stat-card card">
+              <span class="stat-label">Failed / Reconcile</span>
+              <strong id="stat-failed" class="stat-value">0</strong>
+            </div>
+            <div class="stat-card card">
+              <span class="stat-label">Scheduled Tasks</span>
+              <strong id="stat-scheduled" class="stat-value">0</strong>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Individual Agents (Least-Privilege &amp; Per-Agent Budgets)</h3>
+              <label class="inline-field">
+                <span>Permission Mode</span>
+                <select id="permission-mode-select">
+                  <option value="manual">Manual</option>
+                  <option value="supervised">Supervised</option>
+                  <option value="autonomous">Autonomous</option>
+                </select>
+              </label>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="agents-caption" class="table-wrapper">
+              <table>
+                <caption id="agents-caption" class="sr-only">Configured CareerPilot Agents</caption>
+                <thead>
+                  <tr>
+                    <th>Agent</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Spend / Limit</th>
+                    <th>Allowed Tools</th>
+                    <th>Control</th>
+                  </tr>
+                </thead>
+                <tbody id="agents-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Pending Human Approvals</h3>
+              <div id="approvals-list" class="stack-list"></div>
+            </div>
+            <div class="card">
+              <h3>Workflows &amp; Recovery</h3>
+              <div id="workflows-list" class="stack-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: PERMISSIONS & SECURITY -->
+      <section role="tabpanel" id="panel-security" aria-labelledby="tab-security" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <h3>Explicit Action Permission Matrix</h3>
+            <div tabindex="0" role="region" aria-labelledby="matrix-caption" class="table-wrapper">
+              <table>
+                <caption id="matrix-caption" class="sr-only">Action Permission Matrix</caption>
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Manual</th>
+                    <th>Supervised</th>
+                    <th>Autonomous</th>
+                    <th>Mandatory Human Gate</th>
+                  </tr>
+                </thead>
+                <tbody id="matrix-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Prompt Injection &amp; Untrusted Data Defence</h3>
+              <form id="security-scan-form" class="form-stack">
+                <label>
+                  <span>Source Type</span>
+                  <select id="scan-source-type">
+                    <option value="job_description">External Job Description</option>
+                    <option value="recruiter_email">Recruiter Email</option>
+                    <option value="browser_content">Browser DOM Content</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Untrusted Text</span>
+                  <textarea id="scan-raw-text" rows="4" placeholder="Paste external text to test prompt-injection sanitization..."></textarea>
+                </label>
+                <button type="submit" class="btn btn-primary">Scan &amp; Wrap as Untrusted Data</button>
+              </form>
+              <pre id="scan-output" class="code-box" aria-live="polite">No scan executed yet.</pre>
+            </div>
+
+            <div class="card">
+              <h3>Security &amp; External Tool Audit Log</h3>
+              <div id="audit-log-list" class="stack-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: COST & BUDGETS -->
+      <section role="tabpanel" id="panel-costs" aria-labelledby="tab-costs" hidden>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div class="stat-card card">
+              <span class="stat-label">Daily Spend</span>
+              <strong id="cost-daily" class="stat-value">$0.00</strong>
+            </div>
+            <div class="stat-card card">
+              <span class="stat-label">Monthly Spend</span>
+              <strong id="cost-monthly" class="stat-value">$0.00</strong>
+            </div>
+            <div class="stat-card card">
+              <span class="stat-label">Daily Tokens</span>
+              <strong id="cost-tokens" class="stat-value">0</strong>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h3>Budget Thresholds &amp; Auto-Pause</h3>
+              <form id="budget-form" class="form-stack">
+                <label><span>Daily Budget (USD)</span><input id="inp-daily-budget" type="number" step="0.5" min="1"></label>
+                <label><span>Monthly Budget (USD)</span><input id="inp-monthly-budget" type="number" step="1" min="1"></label>
+                <label><span>Daily Token Limit</span><input id="inp-token-limit" type="number" step="1000" min="1000"></label>
+                <label class="checkbox-row"><input id="inp-auto-pause" type="checkbox"><span>Auto-pause automation when budget threshold exceeded</span></label>
+                <button type="submit" class="btn btn-primary">Save Budget Policy</button>
+              </form>
+            </div>
+            <div class="card">
+              <h3>Resource Breakdown by Category</h3>
+              <div tabindex="0" role="region" aria-labelledby="cost-cat-caption" class="table-wrapper">
+                <table>
+                  <caption id="cost-cat-caption" class="sr-only">Resource Cost Breakdown</caption>
+                  <thead><tr><th>Category</th><th>Cost (USD)</th><th>Tokens</th></tr></thead>
+                  <tbody id="cost-category-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: JOBS, APPLICATIONS & DOCUMENTS -->
+      <section role="tabpanel" id="panel-jobs" aria-labelledby="tab-jobs" hidden>
+        <div class="panel-body">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Job Quality &amp; Fraud Screening</h3>
+              <form id="job-analyze-form" class="form-stack">
+                <label><span>Job Title</span><input id="job-title" type="text" value="Senior Backend Engineer" required></label>
+                <label><span>Company</span><input id="job-company" type="text" value="Acme Cloud" required></label>
+                <label><span>Application URL</span><input id="job-url" type="url" value="https://boards.greenhouse.io/acme/jobs/123" required></label>
+                <label><span>Description</span><textarea id="job-desc" rows="3">Build distributed Python &amp; FastAPI services.</textarea></label>
+                <button type="submit" class="btn btn-primary">Analyze Listing</button>
+              </form>
+            </div>
+            <div class="card">
+              <h3>Document QA (PDF / DOCX Generator)</h3>
+              <form id="doc-gen-form" class="form-stack">
+                <label><span>Document Type</span>
+                  <select id="doc-type"><option value="resume">Resume</option><option value="cover_letter">Cover Letter</option></select>
+                </label>
+                <label><span>Format</span>
+                  <select id="doc-format"><option value="pdf">PDF</option><option value="docx">DOCX</option></select>
+                </label>
+                <label><span>Summary Section</span><textarea id="doc-summary" rows="3">6+ years building resilient distributed systems and AI automation.</textarea></label>
+                <button type="submit" class="btn btn-primary">Generate &amp; Run QA</button>
+              </form>
+              <div id="docs-list" class="stack-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Screened Job Postings</h3>
+            <div tabindex="0" role="region" aria-labelledby="jobs-caption" class="table-wrapper">
+              <table>
+                <caption id="jobs-caption" class="sr-only">Screened Job Postings</caption>
+                <thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Quality</th><th>Fraud Evidence</th></tr></thead>
+                <tbody id="jobs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: EMAIL, PRIVACY & OPS -->
+      <section role="tabpanel" id="panel-ops" aria-labelledby="tab-ops" hidden>
+        <div class="panel-body">
+          <div class="grid-2">
+            <div class="card">
+              <h3>Email Intelligence &amp; Gmail OAuth</h3>
+              <p id="email-oauth-status" class="muted">Checking OAuth status...</p>
+              <div class="btn-group">
+                <button type="button" id="btn-connect-gmail" class="btn btn-primary">Connect Gmail OAuth</button>
+                <button type="button" id="btn-revoke-gmail" class="btn">Revoke Gmail OAuth</button>
+              </div>
+              <div id="email-threads-list" class="stack-list"></div>
+            </div>
+
+            <div class="card">
+              <h3>Notifications &amp; Production Ops</h3>
+              <div class="btn-group">
+                <button type="button" id="btn-backup-test" class="btn btn-primary">Run DB Backup &amp; Restore Test</button>
+                <button type="button" id="btn-export-data" class="btn">Export Personal Data</button>
+                <button type="button" id="btn-delete-account" class="btn btn-danger">Delete Account Data</button>
+              </div>
+              <pre id="ops-output" class="code-box" aria-live="polite">Ready.</pre>
+              <div id="notifications-list" class="stack-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Native Modal Dialog for Emergency Kill Switch -->
+  <dialog id="kill-switch-dialog" aria-labelledby="kill-dialog-title">
+    <h1 id="kill-dialog-title">Activate Emergency Kill Switch?</h1>
+    <p>This immediately halts all agents, blocks new external side effects, and moves active workflows to reconciliation.</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="confirm" class="btn btn-danger">Activate Kill Switch</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog for Account Deletion -->
+  <dialog id="delete-account-dialog" aria-labelledby="delete-dialog-title">
+    <h1 id="delete-dialog-title">Delete Account &amp; Personal Data?</h1>
+    <p>This permanently deletes uploaded resumes, applications, email threads, and revokes all stored OAuth tokens.</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="confirm" class="btn btn-danger">Delete Everything</button>
+    </form>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

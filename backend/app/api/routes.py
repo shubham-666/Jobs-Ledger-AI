@@ -1,0 +1,655 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.models.entities import (
+    ApplicationRecord,
+    DocumentVersion,
+    EmailThread,
+    IncidentLog,
+    JobPosting,
+    Notification,
+    NotificationPreference,
+    PermissionRule,
+    WorkflowRun,
+)
+from app.services import (
+    application_validator,
+    control_plane,
+    cost_manager,
+    document_qa,
+    durable_workflow,
+    email_intelligence,
+    job_quality,
+    monitoring,
+    notifications,
+    privacy_control,
+    security_defence,
+)
+
+router = APIRouter(prefix="/api")
+
+
+# --- Schemas ---
+class ModeUpdate(BaseModel):
+    mode: str
+
+
+class AgentToggle(BaseModel):
+    enabled: bool
+
+
+class ApprovalCreate(BaseModel):
+    action_type: str
+    agent_name: str
+    target_entity: str
+    payload: dict[str, Any]
+    reason: str
+    ttl_hours: int | None = 24
+
+
+class ApprovalDecision(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+class SecurityScanInput(BaseModel):
+    raw_text: str
+    source_type: str
+    source_url: str | None = None
+
+
+class BudgetUpdate(BaseModel):
+    daily_budget_usd: float | None = None
+    monthly_budget_usd: float | None = None
+    token_limit_daily: int | None = None
+    alert_threshold_pct: float | None = None
+    auto_pause_on_threshold: bool | None = None
+
+
+class UsageRecordInput(BaseModel):
+    agent_name: str
+    category: str
+    cost_usd: float
+    model_name: str | None = None
+    tokens_in: int = 0
+    tokens_out: int = 0
+    units: float = 0.0
+
+
+class JobAnalyzeInput(BaseModel):
+    title: str
+    company: str
+    application_url: str
+    description: str
+    company_website: str | None = None
+    location: str = "Remote"
+    salary_min: float | None = None
+    salary_max: float | None = None
+    expires_at: datetime | None = None
+    url_status_code: int = 200
+
+
+class DocumentGenerateInput(BaseModel):
+    candidate_id: str = "default-candidate"
+    doc_type: str = "resume"
+    format: str = "pdf"
+    sections: dict[str, str]
+    is_original: bool = False
+
+
+class ApplicationSubmitInput(BaseModel):
+    agent_name: str = "application_agent"
+    job_id: str
+    candidate_id: str = "default-candidate"
+    resume_version_id: str
+    form_answers: dict[str, Any]
+    expected_employer: str
+    expected_position: str
+    expected_url: str
+    idempotency_key: str
+    approval_id: str | None = None
+    simulated_outcome: str = "confirmed"
+
+
+class GmailConnectInput(BaseModel):
+    account_email: str
+    token_ref: str = "oauth-ref-placeholder"
+
+
+class EmailSendInput(BaseModel):
+    recipient_email: str
+    subject: str
+    body: str
+    thread_id: str | None = None
+
+
+class EmailReplyInput(BaseModel):
+    external_thread_id: str
+    reply_body: str
+    subject: str = ""
+
+
+class RetentionUpdate(BaseModel):
+    personal_data_days: int | None = None
+    audit_log_days: int | None = None
+    backup_retention_days: int | None = None
+
+
+class NotificationPrefUpdate(BaseModel):
+    enabled: bool
+    channel: str = "in_app"
+
+
+class IncidentCreate(BaseModel):
+    severity: str
+    component: str
+    summary: str
+
+
+# --- A & B: Central Automation Control & Permission Modes ---
+@router.get("/control/overview")
+def api_control_overview(db: Session = Depends(get_db)):
+    return control_plane.get_control_overview(db)
+
+
+@router.post("/control/start-all")
+def api_start_all(db: Session = Depends(get_db)):
+    try:
+        return control_plane.start_all_agents(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/control/pause-all")
+def api_pause_all(db: Session = Depends(get_db)):
+    return control_plane.pause_all_agents(db)
+
+
+@router.post("/control/resume-all")
+def api_resume_all(db: Session = Depends(get_db)):
+    try:
+        return control_plane.resume_all_agents(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/control/stop-all")
+def api_stop_all(db: Session = Depends(get_db)):
+    return control_plane.stop_all_agents(db)
+
+
+@router.post("/control/kill-switch")
+def api_kill_switch(reason: str = "Emergency stop triggered", db: Session = Depends(get_db)):
+    return control_plane.trigger_emergency_kill_switch(db, reason=reason)
+
+
+@router.post("/control/reset-kill-switch")
+def api_reset_kill_switch(db: Session = Depends(get_db)):
+    return control_plane.reset_kill_switch(db)
+
+
+@router.post("/control/agents/{agent_id}/toggle")
+def api_toggle_agent(agent_id: str, body: AgentToggle, db: Session = Depends(get_db)):
+    try:
+        ag = control_plane.set_agent_enabled(db, agent_id, body.enabled)
+        return {"id": ag.id, "name": ag.name, "enabled": ag.enabled, "status": ag.status}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/control/permission-mode")
+def api_set_permission_mode(body: ModeUpdate, db: Session = Depends(get_db)):
+    try:
+        st = control_plane.set_permission_mode(db, body.mode)
+        return {"permission_mode": st.permission_mode}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/permissions/matrix")
+def api_permission_matrix(db: Session = Depends(get_db)):
+    rules = db.query(PermissionRule).all()
+    return [
+        {
+            "action_type": r.action_type,
+            "manual_policy": r.manual_policy,
+            "supervised_policy": r.supervised_policy,
+            "autonomous_policy": r.autonomous_policy,
+            "always_require_human_approval": r.always_require_human_approval,
+            "description": r.description,
+        }
+        for r in rules
+    ]
+
+
+@router.post("/approvals")
+def api_create_approval(body: ApprovalCreate, db: Session = Depends(get_db)):
+    req = control_plane.create_approval_request(
+        db,
+        action_type=body.action_type,
+        agent_name=body.agent_name,
+        target_entity=body.target_entity,
+        payload=body.payload,
+        reason=body.reason,
+        ttl_hours=body.ttl_hours,
+    )
+    notifications.emit_notification(
+        db,
+        event_type="pending_approval",
+        title=f"Approval Needed: {body.action_type}",
+        message=f"Agent {body.agent_name} requested approval for {body.target_entity}",
+        severity="warning",
+        metadata={"approval_id": req.id},
+    )
+    return {"id": req.id, "status": req.status, "payload_hash": req.payload_hash}
+
+
+@router.post("/approvals/{approval_id}/decide")
+def api_decide_approval(approval_id: str, body: ApprovalDecision, db: Session = Depends(get_db)):
+    try:
+        req = control_plane.decide_approval_request(db, approval_id, body.approve, note=body.note)
+        return {"id": req.id, "status": req.status, "payload_hash": req.payload_hash}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- C: Security & Prompt Injection Defence ---
+@router.post("/security/scan-untrusted")
+def api_scan_untrusted(body: SecurityScanInput, db: Session = Depends(get_db)):
+    res = security_defence.scan_and_wrap_untrusted_data(body.raw_text, body.source_type, body.source_url)
+    if res.injection_detected:
+        security_defence.record_audit_log(
+            db, "security_guard", "security:injection_detected", body.source_type, body.source_url, {"patterns": res.matched_patterns}, outcome="blocked"
+        )
+        notifications.emit_notification(
+            db,
+            event_type="security_event",
+            title="Prompt Injection Attempt Detected",
+            message=f"Blocked/sanitized untrusted instructions in {body.source_type}",
+            severity="critical",
+        )
+    return res.model_dump()
+
+
+# --- D: Cost & Resource Management ---
+@router.get("/costs/dashboard")
+def api_cost_dashboard(db: Session = Depends(get_db)):
+    return cost_manager.get_usage_dashboard(db)
+
+
+@router.put("/costs/budget")
+def api_update_budget(body: BudgetUpdate, db: Session = Depends(get_db)):
+    cfg = cost_manager.update_budget_config(
+        db,
+        daily_budget_usd=body.daily_budget_usd,
+        monthly_budget_usd=body.monthly_budget_usd,
+        token_limit_daily=body.token_limit_daily,
+        alert_threshold_pct=body.alert_threshold_pct,
+        auto_pause_on_threshold=body.auto_pause_on_threshold,
+    )
+    return {
+        "daily_budget_usd": cfg.daily_budget_usd,
+        "monthly_budget_usd": cfg.monthly_budget_usd,
+        "token_limit_daily": cfg.token_limit_daily,
+        "alert_threshold_pct": cfg.alert_threshold_pct,
+        "auto_pause_on_threshold": cfg.auto_pause_on_threshold,
+    }
+
+
+@router.post("/costs/usage")
+def api_record_usage(body: UsageRecordInput, db: Session = Depends(get_db)):
+    return cost_manager.record_usage(
+        db,
+        agent_name=body.agent_name,
+        category=body.category,
+        cost_usd=body.cost_usd,
+        model_name=body.model_name,
+        tokens_in=body.tokens_in,
+        tokens_out=body.tokens_out,
+        units=body.units,
+    )
+
+
+# --- E: Job Quality & Fraud Detection ---
+@router.post("/jobs/analyze")
+def api_analyze_job(body: JobAnalyzeInput, db: Session = Depends(get_db)):
+    job = job_quality.analyze_and_store_job(
+        db,
+        title=body.title,
+        company=body.company,
+        application_url=body.application_url,
+        description=body.description,
+        company_website=body.company_website,
+        location=body.location,
+        salary_min=body.salary_min,
+        salary_max=body.salary_max,
+        expires_at=body.expires_at,
+        url_status_code=body.url_status_code,
+    )
+    if job.status == "active" and job.quality_score >= 0.8:
+        notifications.emit_notification(
+            db,
+            event_type="new_high_match",
+            title=f"High-Quality Job: {job.title}",
+            message=f"{job.company} ({job.location}) passed fraud screening with quality score {job.quality_score}.",
+            metadata={"job_id": job.id},
+        )
+    return {
+        "id": job.id,
+        "title": job.title,
+        "company": job.company,
+        "status": job.status,
+        "quality_score": job.quality_score,
+        "fraud_confidence": job.fraud_confidence,
+        "fraud_flags": job.fraud_flags,
+        "fraud_evidence": job.fraud_evidence,
+    }
+
+
+@router.get("/jobs")
+def api_list_jobs(db: Session = Depends(get_db)):
+    jobs = db.query(JobPosting).order_by(JobPosting.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": j.id,
+            "title": j.title,
+            "company": j.company,
+            "application_url": j.application_url,
+            "status": j.status,
+            "quality_score": j.quality_score,
+            "fraud_confidence": j.fraud_confidence,
+            "fraud_flags": j.fraud_flags,
+            "fraud_evidence": j.fraud_evidence,
+        }
+        for j in jobs
+    ]
+
+
+# --- F: Application Validation ---
+@router.post("/applications/submit")
+def api_submit_application(body: ApplicationSubmitInput, db: Session = Depends(get_db)):
+    try:
+        app_rec = application_validator.submit_application(
+            db,
+            agent_name=body.agent_name,
+            job_id=body.job_id,
+            candidate_id=body.candidate_id,
+            resume_version_id=body.resume_version_id,
+            form_answers=body.form_answers,
+            expected_employer=body.expected_employer,
+            expected_position=body.expected_position,
+            expected_url=body.expected_url,
+            idempotency_key=body.idempotency_key,
+            approval_id=body.approval_id,
+            simulated_outcome=body.simulated_outcome,
+        )
+        return {
+            "id": app_rec.id,
+            "status": app_rec.status,
+            "validation_checks": app_rec.validation_checks,
+            "pre_submission_snapshot": app_rec.pre_submission_snapshot,
+            "confirmation_evidence": app_rec.confirmation_evidence,
+        }
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/applications")
+def api_list_applications(db: Session = Depends(get_db)):
+    apps = db.query(ApplicationRecord).order_by(ApplicationRecord.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": a.id,
+            "job_id": a.job_id,
+            "resume_version_id": a.resume_version_id,
+            "status": a.status,
+            "confirmation_evidence": a.confirmation_evidence,
+            "created_at": a.created_at.isoformat(),
+        }
+        for a in apps
+    ]
+
+
+# --- G: Email Intelligence ---
+@router.get("/email/status")
+def api_email_status(db: Session = Depends(get_db)):
+    integ = email_intelligence.get_or_create_email_integration(db)
+    threads = db.query(EmailThread).order_by(EmailThread.updated_at.desc()).limit(50).all()
+    return {
+        "oauth_connected": integ.oauth_connected,
+        "account_email": integ.account_email,
+        "sent_today": integ.sent_today,
+        "sent_this_hour": integ.sent_this_hour,
+        "threads": [
+            {
+                "id": t.id,
+                "external_thread_id": t.external_thread_id,
+                "recipient_email": t.recipient_email,
+                "subject": t.subject,
+                "classification": t.classification,
+                "bounced": t.bounced,
+                "opt_out_requested": t.opt_out_requested,
+                "follow_up_cancelled": t.follow_up_cancelled,
+                "delivery_status": t.delivery_status,
+            }
+            for t in threads
+        ],
+    }
+
+
+@router.post("/email/oauth/connect")
+def api_connect_gmail(body: GmailConnectInput, db: Session = Depends(get_db)):
+    integ = email_intelligence.connect_gmail_oauth(db, body.account_email, body.token_ref)
+    return {"oauth_connected": integ.oauth_connected, "account_email": integ.account_email}
+
+
+@router.post("/email/oauth/revoke")
+def api_revoke_gmail(db: Session = Depends(get_db)):
+    integ = email_intelligence.revoke_gmail_oauth(db)
+    return {"oauth_connected": integ.oauth_connected}
+
+
+@router.post("/email/send")
+def api_send_email(body: EmailSendInput, db: Session = Depends(get_db)):
+    try:
+        t = email_intelligence.send_tracked_email(db, body.recipient_email, body.subject, body.body, body.thread_id)
+        return {"thread_id": t.external_thread_id, "delivery_status": t.delivery_status}
+    except (PermissionError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/email/sync-reply")
+def api_sync_reply(body: EmailReplyInput, db: Session = Depends(get_db)):
+    try:
+        t = email_intelligence.sync_reply_to_thread(db, body.external_thread_id, body.reply_body, body.subject)
+        return {
+            "external_thread_id": t.external_thread_id,
+            "classification": t.classification,
+            "bounced": t.bounced,
+            "opt_out_requested": t.opt_out_requested,
+            "follow_up_cancelled": t.follow_up_cancelled,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- H: Document Quality Assurance ---
+@router.post("/documents/generate")
+def api_generate_document(body: DocumentGenerateInput, db: Session = Depends(get_db)):
+    try:
+        doc = document_qa.generate_and_validate_document(
+            db, body.candidate_id, body.doc_type, body.format, body.sections, body.is_original
+        )
+        return {
+            "id": doc.id,
+            "doc_type": doc.doc_type,
+            "version_num": doc.version_num,
+            "format": doc.format,
+            "is_original": doc.is_original,
+            "facts_hash": doc.facts_hash,
+            "qa_passed": doc.qa_passed,
+            "qa_report": doc.qa_report,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/documents")
+def api_list_documents(db: Session = Depends(get_db)):
+    docs = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.deleted.is_(False))
+        .order_by(DocumentVersion.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": d.id,
+            "doc_type": d.doc_type,
+            "version_num": d.version_num,
+            "format": d.format,
+            "is_original": d.is_original,
+            "qa_passed": d.qa_passed,
+            "qa_report": d.qa_report,
+        }
+        for d in docs
+    ]
+
+
+# --- I: Durable Workflows ---
+@router.get("/workflows")
+def api_list_workflows(db: Session = Depends(get_db)):
+    wfs = db.query(WorkflowRun).order_by(WorkflowRun.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": w.id,
+            "workflow_type": w.workflow_type,
+            "agent_name": w.agent_name,
+            "status": w.status,
+            "current_step": w.current_step,
+            "retry_count": w.retry_count,
+            "error_message": w.error_message,
+        }
+        for w in wfs
+    ]
+
+
+@router.post("/workflows/{workflow_id}/cancel")
+def api_cancel_workflow(workflow_id: str, db: Session = Depends(get_db)):
+    try:
+        wf = durable_workflow.cancel_workflow(db, workflow_id)
+        return {"id": wf.id, "status": wf.status}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/workflows/{workflow_id}/recover")
+def api_recover_workflow(workflow_id: str, note: str = "Manual recovery", mark_completed: bool = False, db: Session = Depends(get_db)):
+    try:
+        wf = durable_workflow.manual_recover_workflow(db, workflow_id, note, mark_completed)
+        return {"id": wf.id, "status": wf.status}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- J: Privacy & Data Control ---
+@router.get("/privacy/export")
+def api_export_data(db: Session = Depends(get_db)):
+    return privacy_control.export_personal_data(db)
+
+
+@router.put("/privacy/retention")
+def api_update_retention(body: RetentionUpdate, db: Session = Depends(get_db)):
+    p = privacy_control.update_retention_policy(db, body.personal_data_days, body.audit_log_days, body.backup_retention_days)
+    return {"personal_data_days": p.personal_data_days, "audit_log_days": p.audit_log_days, "backup_retention_days": p.backup_retention_days}
+
+
+@router.post("/privacy/resumes/delete")
+def api_delete_resumes(db: Session = Depends(get_db)):
+    return privacy_control.delete_uploaded_resumes(db)
+
+
+@router.post("/privacy/integrations/revoke")
+def api_revoke_integrations(db: Session = Depends(get_db)):
+    return privacy_control.revoke_all_external_integrations(db)
+
+
+@router.post("/privacy/account/delete")
+def api_delete_account(db: Session = Depends(get_db)):
+    return privacy_control.delete_account_and_data(db)
+
+
+@router.get("/privacy/activity")
+def api_security_activity(db: Session = Depends(get_db)):
+    return privacy_control.get_security_activity(db)
+
+
+# --- K: Production Ops & Monitoring ---
+@router.get("/ops/health")
+def api_health():
+    return monitoring.get_health_status()
+
+
+@router.get("/ops/metrics")
+def api_metrics(db: Session = Depends(get_db)):
+    return monitoring.get_performance_metrics(db)
+
+
+@router.post("/ops/backup-test")
+def api_backup_test():
+    return monitoring.run_backup_and_restore_check()
+
+
+@router.get("/ops/incidents")
+def api_list_incidents(db: Session = Depends(get_db)):
+    incs = db.query(IncidentLog).order_by(IncidentLog.created_at.desc()).limit(50).all()
+    return [
+        {"id": i.id, "severity": i.severity, "component": i.component, "summary": i.summary, "status": i.status}
+        for i in incs
+    ]
+
+
+@router.post("/ops/incidents")
+def api_create_incident(body: IncidentCreate, db: Session = Depends(get_db)):
+    inc = monitoring.create_incident(db, body.severity, body.component, body.summary)
+    return {"id": inc.id, "status": inc.status}
+
+
+# --- L: Notifications ---
+@router.get("/notifications")
+def api_list_notifications(unread_only: bool = False, db: Session = Depends(get_db)):
+    items = notifications.list_notifications(db, unread_only=unread_only)
+    return [
+        {
+            "id": n.id,
+            "event_type": n.event_type,
+            "severity": n.severity,
+            "title": n.title,
+            "message": n.message,
+            "read": n.read,
+            "created_at": n.created_at.isoformat(),
+        }
+        for n in items
+    ]
+
+
+@router.get("/notifications/preferences")
+def api_get_notification_prefs(db: Session = Depends(get_db)):
+    prefs = db.query(NotificationPreference).all()
+    return [{"event_type": p.event_type, "enabled": p.enabled, "channel": p.channel} for p in prefs]
+
+
+@router.put("/notifications/preferences/{event_type}")
+def api_update_notification_pref(event_type: str, body: NotificationPrefUpdate, db: Session = Depends(get_db)):
+    try:
+        p = notifications.set_notification_preference(db, event_type, body.enabled, body.channel)
+        return {"event_type": p.event_type, "enabled": p.enabled, "channel": p.channel}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

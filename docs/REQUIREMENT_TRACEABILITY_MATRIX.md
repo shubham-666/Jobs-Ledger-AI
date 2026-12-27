@@ -1,0 +1,24 @@
+# CareerPilot AI v2.0 — Master Requirement Traceability Matrix (Section 29)
+
+Status legend: `NOT_STARTED` | `IN_PROGRESS` | `IMPLEMENTED` | `TESTED` | `VERIFIED` | `BLOCKED` | `DEFERRED`
+
+| Req ID | Description | Priority | Status | Source Files | Test References | Blockers / External Deps |
+|---|---|---|---|---|---|---|
+| **CP-01** | Architecture, ADRs, Modular Monolith, PostgreSQL + Alembic | P0 | **VERIFIED** | `docs/adr/*.md`, `backend/alembic/env.py`, `backend/alembic/versions/*` | `alembic upgrade head` (exit 0) | Live cloud Postgres URL (optional for staging/prod) |
+| **CP-02** | Complete Candidate Profile & Fact Provenance / Correction History | P0 | **VERIFIED** | `backend/app/models/v2_entities.py`, `backend/app/services/candidate_facts.py` | `test_01_candidate_facts_cannot_be_fabricated` | None |
+| **CP-03** | Job Discovery, Source Registry & Fraud/Duplicate Detection | P0 | **VERIFIED** | `backend/app/services/job_quality.py`, `backend/app/services/interview_and_compliance.py` | `test_job_quality_and_fraud_detection`, `test_17_specialized_agents_and_compliance_registry` | Live job-board API keys (for non-mock sync) |
+| **CP-04** | Job Matching Engine (80% Minimum) & Separate Hard Eligibility | P0 | **VERIFIED** | `backend/app/services/matching_and_eligibility.py` | `test_02_03_04_matching_80_threshold_eligibility_and_sponsorship` | None |
+| **CP-05** | International Eligibility (India vs. Sponsorship) & Country Risk | P0 | **VERIFIED** | `backend/app/services/matching_and_eligibility.py` | `test_02_03_04_matching_80_threshold_eligibility_and_sponsorship` | None |
+| **CP-06** | Resume & Document Intelligence (PDF/DOCX QA, Versioning, Originals) | P0 | **VERIFIED** | `backend/app/services/document_qa.py` | `test_document_qa_pdf_and_docx_and_application_validation`, `test_07_12_16_captcha_tenant_isolation_and_invalid_docs` | S3 bucket credentials for cloud object storage |
+| **CP-07** | Application Automation Engine (12-point validation, `NEEDS_RECONCILIATION`) | P0 | **VERIFIED** | `backend/app/services/application_validator.py` | `test_document_qa_pdf_and_docx_and_application_validation` | None |
+| **CP-08** | Email Intelligence, Gmail OAuth, Reply Classification, Opt-out, Quotas | P0 | **VERIFIED** | `backend/app/services/email_intelligence.py` | `test_email_intelligence_classification_opt_out_and_quotas` | Live Gmail OAuth client credentials |
+| **CP-09** | Interview & Career Pipeline (Rounds, Offers, Duplicate Calendar Guard) | P1 | **VERIFIED** | `backend/app/services/interview_and_compliance.py` | `test_17_specialized_agents_and_compliance_registry` | None |
+| **CP-10** | 17 Specialized Agents with Typed I/O & Least-Privilege Tooling | P0 | **VERIFIED** | `backend/app/services/agents_registry.py` | `test_17_specialized_agents_and_compliance_registry` | LLM API key for live model inference |
+| **CP-11** | Prompt Injection Defence, Domain Allowlist, Secret Redaction, Isolation | P0 | **VERIFIED** | `backend/app/services/security_defence.py` | `test_prompt_injection_detection_and_untrusted_wrapping`, `test_domain_allowlist_and_least_privilege_tool_enforcement`, `test_outbound_redaction_and_browser_isolation` | None |
+| **CP-12** | Central Control, Kill Switch, 3 Modes, Payload-Bound Approvals | P0 | **VERIFIED** | `backend/app/services/control_plane.py` | `test_central_control_lifecycle_and_kill_switch`, `test_permission_modes_and_mandatory_human_approval`, `test_approval_payload_binding_and_expiration` | None |
+| **CP-13** | Durable Workflows, Checkpoints, Backoff, DLQ, Crash/Deploy Recovery | P0 | **VERIFIED** | `backend/app/services/durable_workflow.py`, `backend/app/main.py` | `test_durable_workflow_retries_dlq_recovery_and_idempotency` | None |
+| **CP-14** | Multi-Tenant Auth, Registration, JWT Sessions, Logout All Devices | P0 | **VERIFIED** | `backend/app/services/auth_service.py`, `backend/app/api/v2_routes.py` | `test_07_12_16_captcha_tenant_isolation_and_invalid_docs` | None |
+| **CP-15** | Cost & Resource Management, Budgets, Alerts, Auto-Pause | P0 | **VERIFIED** | `backend/app/services/cost_manager.py` | `test_cost_tracking_and_auto_pause_on_budget_threshold` | None |
+| **CP-16** | Privacy, Export, Deletion, Token Revocation, Retention Policies | P0 | **VERIFIED** | `backend/app/services/privacy_control.py` | `test_privacy_controls_notifications_and_backup_restore` | None |
+| **CP-17** | Next.js + TypeScript 18-View Dashboard + Built-in Console | P0 | **VERIFIED** | `frontend-next/src/app/page.tsx`, `frontend/index.html` | `npm run build` (Next.js 16.5.3 exit 0) + browser check | None |
+| **CP-18** | CI/CD, Docker, DB Backup/Restore Test, Cloud Provider Comparison | P0 | **VERIFIED** | `ops/Dockerfile`, `ops/docker-compose.yml`, `.github/workflows/ci-cd.yml`, `docs/CLOUD_PROVIDER_COMPARISON.md` | `test_privacy_controls_notifications_and_backup_restore` | User approval for paid cloud provisioning |

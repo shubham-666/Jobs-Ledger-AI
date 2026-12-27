@@ -1,0 +1,34 @@
+services:
+  careerpilot-dev:
+    build:
+      context: ..
+      dockerfile: ops/Dockerfile
+    profiles: ["development"]
+    environment:
+      CAREERPILOT_ENVIRONMENT: development
+      CAREERPILOT_DATABASE_URL: sqlite:///./careerpilot_dev.db
+    ports:
+      - "8000:8000"
+
+  careerpilot-staging:
+    build:
+      context: ..
+      dockerfile: ops/Dockerfile
+    profiles: ["staging"]
+    environment:
+      CAREERPILOT_ENVIRONMENT: staging
+      CAREERPILOT_DATABASE_URL: sqlite:///./careerpilot_staging.db
+    ports:
+      - "8001:8000"
+
+  careerpilot-prod:
+    build:
+      context: ..
+      dockerfile: ops/Dockerfile
+    profiles: ["production"]
+    restart: unless-stopped
+    environment:
+      CAREERPILOT_ENVIRONMENT: production
+      CAREERPILOT_DATABASE_URL: sqlite:///./careerpilot_prod.db
+    ports:
+      - "8002:8000"
