@@ -27,7 +27,7 @@ type ViewName = (typeof VIEWS)[number];
 
 export default function CareerPilotDashboard() {
   const [activeView, setActiveView] = useState<ViewName>("Overview");
-  const [apiBase] = useState<string>(process.env.NEXT_PUBLIC_API_URL || "https://careerpilot-ai-api.vercel.app");
+  const [apiBase] = useState<string>(process.env.NEXT_PUBLIC_API_URL || "https://jobs-ledger-ai-api.vercel.app");
 
   const [overview, setOverview] = useState<any>(null);
   const [jobs, setJobs] = useState<any[]>([]);
@@ -180,7 +180,7 @@ export default function CareerPilotDashboard() {
   return (
     <div className="layout">
       <aside className="sidebar" aria-label="Dashboard Views">
-        <h1>CareerPilot AI v2.0</h1>
+        <h1>Jobs-Ledger-AI v2.0</h1>
         {VIEWS.map((view) => (
           <button
             key={view}

@@ -10,8 +10,8 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    app_name: str = "CareerPilot AI"
-    app_version: str = "1.0.0"
+    app_name: str = "Jobs-Ledger-AI"
+    app_version: str = "2.0.0"
     environment: Literal["development", "staging", "production"] = "development"
     database_url: str = "sqlite:////tmp/careerpilot.db" if os.environ.get("VERCEL") else "sqlite:///./careerpilot.db"
     backup_dir: str = "/tmp/careerpilot_backups" if os.environ.get("VERCEL") else "./backups"
