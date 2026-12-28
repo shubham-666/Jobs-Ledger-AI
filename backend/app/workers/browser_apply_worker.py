@@ -112,7 +112,9 @@ def run_worker(api_base: str, resume_path: str, mode: str = "dry-run") -> int:
 
                 if _detect_security_challenge(page):
                     print("  -> CAPTCHA/Security challenge detected! Pausing as NEEDS_USER_ACTION (never bypassed).")
-                    results.append({"job": item.get("title"), "url": url, "status": "NEEDS_USER_ACTION"})
+                    res_item = {"job": item.get("title"), "url": url, "status": "NEEDS_USER_ACTION"}
+                    results.append(res_item)
+                    _report_result(api_base, item, url, "needs_user_action", [], "CAPTCHA/Security challenge detected")
                     continue
 
                 full_name = af.get("full_name", "")
@@ -154,13 +156,16 @@ def run_worker(api_base: str, resume_path: str, mode: str = "dry-run") -> int:
                             status = "NEEDS_RECONCILIATION"
                         print(f"  -> Post-submit status: {status}")
                         results.append({"job": item.get("title"), "url": url, "status": status, "filled": filled, "snapshot": str(snap_path)})
+                        _report_result(api_base, item, url, status.lower(), filled, f"Snapshot: {snap_path}")
                     else:
                         results.append({"job": item.get("title"), "url": url, "status": "NEEDS_USER_ACTION", "filled": filled, "snapshot": str(snap_path)})
+                        _report_result(api_base, item, url, "needs_user_action", filled, "Submit button not found / requires manual step")
                 else:
                     results.append({"job": item.get("title"), "url": url, "status": "PREPARED_DRY_RUN", "filled": filled, "snapshot": str(snap_path)})
             except Exception as exc:
                 print(f"  -> Error: {exc}")
                 results.append({"job": item.get("title"), "url": url, "status": "FAILED", "error": str(exc)})
+                _report_result(api_base, item, url, "failed", [], str(exc))
             finally:
                 context.close()
         browser.close()
@@ -169,6 +174,25 @@ def run_worker(api_base: str, resume_path: str, mode: str = "dry-run") -> int:
     report_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"\nDone. Report saved to {report_path}")
     return 0
+
+
+def _report_result(api_base: str, item: dict[str, Any], url: str, status: str, filled: list[str], note: str) -> None:
+    try:
+        httpx.post(
+            f"{api_base.rstrip('/')}/api/applications/report-result",
+            json={
+                "job_id": item.get("job_id"),
+                "title": item.get("title", "Role"),
+                "company": item.get("company", "Company"),
+                "application_url": url,
+                "status": status,
+                "filled_fields": filled,
+                "note": note,
+            },
+            timeout=10.0,
+        )
+    except Exception as exc:
+        print(f"  -> Warning: could not report result to API: {exc}")
 
 
 if __name__ == "__main__":

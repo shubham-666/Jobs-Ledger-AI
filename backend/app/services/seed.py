@@ -99,4 +99,38 @@ def seed_defaults(db: Session) -> None:
         if not db.query(NotificationPreference).filter(NotificationPreference.event_type == ev).first():
             db.add(NotificationPreference(event_type=ev, enabled=True, channel="in_app"))
 
+    # Seed authorized public job sources (Section 4 & 27)
+    from datetime import datetime, timezone
+    from app.models.v2_entities import CountryRiskSnapshot, JobSourceRegistry
+
+    default_sources = [
+        ("Remotive", "official_api", "https://remotive.com/api/remote-jobs", "https://remotive.com/terms-of-service"),
+        ("Arbeitnow", "official_api", "https://www.arbeitnow.com/api/job-board-api", "https://www.arbeitnow.com/terms"),
+        ("Jobicy", "official_api", "https://jobicy.com/api/v2/remote-jobs", "https://jobicy.com/terms"),
+        ("The Muse", "official_api", "https://www.themuse.com/api/public/jobs", "https://www.themuse.com/terms"),
+        ("RemoteOK", "official_api", "https://remoteok.com/api", "https://remoteok.com/terms"),
+    ]
+    for name, itype, docs, tos in default_sources:
+        if not db.query(JobSourceRegistry).filter(JobSourceRegistry.source_name == name).first():
+            db.add(JobSourceRegistry(
+                source_name=name, integration_type=itype, api_docs_url=docs,
+                tos_url=tos, automation_permitted=True, suspended=False,
+            ))
+
+    # Seed baseline country risk snapshots (Section 6)
+    now = datetime.now(timezone.utc)
+    if db.query(CountryRiskSnapshot).count() == 0:
+        for code, cname, risk, excl in [
+            ("IN", "India", "low", False),
+            ("US", "United States", "low", False),
+            ("GB", "United Kingdom", "low", False),
+            ("DE", "Germany", "low", False),
+        ]:
+            db.add(CountryRiskSnapshot(
+                country_code=code, country_name=cname, risk_level=risk,
+                excluded_by_policy=excl, manual_review_required=False,
+                source_url="https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories.html",
+                published_at=now, effective_date=now,
+            ))
+
     db.commit()

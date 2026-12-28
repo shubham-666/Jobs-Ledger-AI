@@ -476,6 +476,76 @@ def api_auto_prepare_eligible(body: AutoPrepareInput | None = None, db: Session 
     return live_job_discovery.auto_prepare_eligible_applications(db, job_items=items)
 
 
+class ApplicationResultInput(BaseModel):
+    job_id: str | None = None
+    title: str = "Role"
+    company: str = "Company"
+    application_url: str = ""
+    status: str  # submitted | needs_user_action | needs_reconciliation | failed
+    filled_fields: list[str] = Field(default_factory=list)
+    note: str = ""
+    idempotency_key: str | None = None
+
+
+@router.post("/applications/report-result")
+def api_report_application_result(body: ApplicationResultInput, db: Session = Depends(get_db)):
+    """Record execution outcome reported by the Playwright browser auto-apply worker."""
+    allowed = {"submitted", "needs_user_action", "needs_reconciliation", "failed"}
+    st = body.status.strip().lower()
+    if st not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid status '{body.status}'. Must be one of {sorted(allowed)}")
+
+    from datetime import datetime, timezone
+    import uuid
+
+    # Find or create job stub if worker reports a job from another stateless container
+    job = db.query(JobPosting).filter(JobPosting.id == body.job_id).first() if body.job_id else None
+    if not job:
+        job = job_quality.analyze_and_store_job(
+            db, title=body.title, company=body.company,
+            application_url=body.application_url or "https://example.com",
+            description=f"{body.title} at {body.company}",
+        )
+
+    doc = db.query(DocumentVersion).filter(DocumentVersion.deleted.is_(False)).first()
+    if not doc:
+        doc = document_qa.generate_and_validate_document(
+            db, "default-candidate", "resume", "pdf", {"Summary": "Candidate resume snapshot."}, is_original=True
+        )
+
+    idem = body.idempotency_key or f"worker-{job.id[:12]}-{uuid.uuid4().hex[:8]}"
+    existing = db.query(ApplicationRecord).filter(ApplicationRecord.idempotency_key == idem).first()
+    if existing:
+        existing.status = st
+        existing.confirmation_evidence = {"filled_fields": body.filled_fields, "note": body.note, "updated_at": datetime.now(timezone.utc).isoformat()}
+        db.commit()
+        db.refresh(existing)
+        return {"id": existing.id, "status": existing.status, "updated": True}
+
+    rec = ApplicationRecord(
+        job_id=job.id,
+        candidate_id="default-candidate",
+        resume_version_id=doc.id,
+        idempotency_key=idem,
+        status=st,
+        pre_submission_snapshot={"title": body.title, "company": body.company, "application_url": body.application_url},
+        validation_checks={"reported_by": "playwright_worker"},
+        confirmation_evidence={"filled_fields": body.filled_fields, "note": body.note, "reported_at": datetime.now(timezone.utc).isoformat()},
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    security_defence.record_audit_log(db, "playwright_worker", f"application:{st}", "application", rec.id, {"note": body.note})
+    notifications.emit_notification(
+        db,
+        event_type="application_submitted" if st == "submitted" else "application_failed",
+        title=f"Worker Report: {body.title} ({st.upper()})",
+        message=body.note or f"Application status updated to {st}.",
+        severity="info" if st == "submitted" else "warning",
+    )
+    return {"id": rec.id, "job_id": job.id, "status": rec.status, "updated": False}
+
+
 @router.post("/documents/screen")
 async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Upload and screen a PDF/DOCX/TXT resume, scan for prompt injection, and auto-extract profile fields."""

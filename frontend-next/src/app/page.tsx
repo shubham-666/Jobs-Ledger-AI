@@ -1310,29 +1310,51 @@ python -m app.workers.browser_apply_worker \\
 
           {/* RESOURCE USAGE */}
           {activeView === "Resource Usage" && (
-            <div className="stats-grid">
-              <div className="stat-card">
-                <div className="stat-label">Daily Spend</div>
-                <div className="stat-value">${costs?.current_status?.daily_spend_usd ?? 0}</div>
-                <div className="stat-hint">Limit: ${costs?.budget_config?.daily_budget_usd ?? 10}</div>
+            <>
+              <div className="stats-grid">
+                <div className="stat-card">
+                  <div className="stat-label">Daily Spend</div>
+                  <div className="stat-value">${costs?.current_status?.daily_spend_usd ?? 0}</div>
+                  <div className="stat-hint">Limit: ${costs?.budget_config?.daily_budget_usd ?? 10}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Monthly Spend</div>
+                  <div className="stat-value">${costs?.current_status?.monthly_spend_usd ?? 0}</div>
+                  <div className="stat-hint">Limit: ${costs?.budget_config?.monthly_budget_usd ?? 150}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Daily Tokens</div>
+                  <div className="stat-value">{costs?.current_status?.daily_tokens ?? 0}</div>
+                  <div className="stat-hint">Auto-pause: {costs?.budget_config?.auto_pause_on_threshold ? "ON" : "OFF"}</div>
+                </div>
               </div>
-              <div className="stat-card">
-                <div className="stat-label">Monthly Spend</div>
-                <div className="stat-value">${costs?.current_status?.monthly_spend_usd ?? 0}</div>
-                <div className="stat-hint">Limit: ${costs?.budget_config?.monthly_budget_usd ?? 150}</div>
+              <div className="card">
+                <h3>Budget Guard Controls</h3>
+                <p className="card-desc">Automatic pause triggers when daily, monthly, or token limits are reached.</p>
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => safeFetch("/api/costs/budget", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto_pause_on_threshold: !costs?.budget_config?.auto_pause_on_threshold }) }).then(() => { setBanner({ kind: "ok", text: "Budget auto-pause toggled." }); refreshMeta(); })}
+                  >
+                    Toggle Auto-Pause ({costs?.budget_config?.auto_pause_on_threshold ? "ON" : "OFF"})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => safeFetch("/api/costs/budget", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ daily_budget_usd: 15, monthly_budget_usd: 200 }) }).then(() => { setBanner({ kind: "ok", text: "Updated budgets to $15/day, $200/month." }); refreshMeta(); })}
+                  >
+                    Set $15/day · $200/mo
+                  </button>
+                </div>
               </div>
-              <div className="stat-card">
-                <div className="stat-label">Daily Tokens</div>
-                <div className="stat-value">{costs?.current_status?.daily_tokens ?? 0}</div>
-                <div className="stat-hint">Auto-pause: {costs?.budget_config?.auto_pause_on_threshold ? "ON" : "OFF"}</div>
-              </div>
-            </div>
+            </>
           )}
 
           {/* SECURITY & AUDIT */}
           {activeView === "Security and Audit Logs" && (
             <div className="card">
-              <h3>Prompt-Injection Defence &amp; DB Backup Check</h3>
+              <h3>Prompt-Injection Defence, Privacy Controls &amp; DB Backup</h3>
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
                 <input
                   className="input"
@@ -1354,6 +1376,27 @@ python -m app.workers.browser_apply_worker \\
                   onClick={() => safeFetch("/api/ops/backup-test", { method: "POST" }).then(setOpsOutput)}
                 >
                   DB Backup &amp; Restore Test
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => safeFetch("/api/privacy/export").then(setOpsOutput)}
+                >
+                  Export My Data
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => safeFetch("/api/privacy/integrations/revoke", { method: "POST" }).then((r) => { setOpsOutput(r); refreshMeta(); })}
+                >
+                  Revoke Integrations
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => safeFetch("/api/privacy/resumes/delete", { method: "POST" }).then((r) => { setOpsOutput(r); refreshMeta(); })}
+                >
+                  Delete Uploaded Resumes
                 </button>
               </div>
               {scanOutput && <pre className="code-box">{JSON.stringify(scanOutput, null, 2)}</pre>}
