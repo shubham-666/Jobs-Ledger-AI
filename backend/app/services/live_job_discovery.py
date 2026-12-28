@@ -567,55 +567,91 @@ def auto_prepare_eligible_applications(db: Session, job_items: list[dict[str, An
             )
             active_jobs.append(j)
 
+    from app.models.entities import ApplicationRecord
+
     perm = control_plane.evaluate_action_permission(db, "application_submission")
     prepared: list[dict[str, Any]] = []
+    newly_queued = 0
 
     for job in active_jobs:
         dest = autonomous_engine.inspect_job_destination(job.application_url, job.company)
         autofill = _build_autofill_payload(candidate, job, doc)
+        idem = f"autoprep-{candidate.id}-{job.id}"
         if not dest["automation_allowed"]:
-            prepared.append({
-                "job_id": job.id,
-                "title": job.title,
-                "company": job.company,
-                "application_url": job.application_url,
-                "platform": dest["platform"],
-                "permission_state": dest["permission_state"],
-                "status": "human_assisted_only",
-                "autofill_preview": autofill,
-            })
+            rec_status = "human_assisted_only"
+            approval_id = None
         elif perm["decision"] == "require_approval":
             req = control_plane.create_approval_request(
                 db, "application_submission", "application_agent", f"{job.title} @ {job.company}", autofill,
                 "Auto-filled from candidate resume profile; awaiting human approval before external submission.",
             )
-            prepared.append({
-                "job_id": job.id,
-                "title": job.title,
-                "company": job.company,
-                "application_url": job.application_url,
-                "platform": dest["platform"],
-                "permission_state": dest["permission_state"],
-                "status": "pending_approval",
-                "approval_id": req.id,
-                "autofill_preview": autofill,
-            })
+            rec_status = "pending_approval"
+            approval_id = req.id
         else:
-            prepared.append({
-                "job_id": job.id,
-                "title": job.title,
-                "company": job.company,
-                "application_url": job.application_url,
-                "platform": dest["platform"],
-                "permission_state": dest["permission_state"],
-                "status": "queued_for_playwright_worker",
-                "resume_version_id": doc.id,
-                "autofill_preview": autofill,
-            })
+            rec_status = "queued"
+            approval_id = None
+
+        existing = db.query(ApplicationRecord).filter(ApplicationRecord.idempotency_key == idem).first()
+        if not existing:
+            app_rec = ApplicationRecord(
+                job_id=job.id,
+                candidate_id=candidate.id,
+                resume_version_id=doc.id,
+                idempotency_key=idem,
+                status=rec_status,
+                pre_submission_snapshot={
+                    "title": job.title,
+                    "company": job.company,
+                    "application_url": job.application_url,
+                    "platform": dest["platform"],
+                    "permission_state": dest["permission_state"],
+                    "autofill_preview": autofill,
+                },
+                validation_checks={
+                    "automation_allowed": dest["automation_allowed"],
+                    "permission_mode": perm.get("mode"),
+                    "approval_id": approval_id,
+                },
+                confirmation_evidence={},
+            )
+            db.add(app_rec)
+            db.commit()
+            db.refresh(app_rec)
+            newly_queued += 1
+            app_id = app_rec.id
+        else:
+            app_id = existing.id
+            rec_status = existing.status
+
+        item: dict[str, Any] = {
+            "application_id": app_id,
+            "job_id": job.id,
+            "title": job.title,
+            "company": job.company,
+            "application_url": job.application_url,
+            "platform": dest["platform"],
+            "permission_state": dest["permission_state"],
+            "status": "queued_for_playwright_worker" if rec_status == "queued" else rec_status,
+            "resume_version_id": doc.id,
+            "autofill_preview": autofill,
+        }
+        if approval_id:
+            item["approval_id"] = approval_id
+        prepared.append(item)
+
+    if newly_queued > 0:
+        notifications.emit_notification(
+            db,
+            event_type="application_prepared",
+            title=f"Auto-Prepare Queued {newly_queued} Application(s)",
+            message=f"Saved {newly_queued} idempotent auto-fill packet(s) to Application Pipeline ({perm.get('mode')} mode).",
+            severity="info",
+        )
 
     return {
         "permission_mode": perm.get("mode"),
         "prepared_count": len(prepared),
+        "newly_queued_count": newly_queued,
         "items": prepared,
         "playwright_worker_command": "python -m app.workers.browser_apply_worker",
     }

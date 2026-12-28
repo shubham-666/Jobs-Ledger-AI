@@ -548,6 +548,50 @@ def api_auto_prepare_eligible(body: AutoPrepareInput | None = None, db: Session 
     return live_job_discovery.auto_prepare_eligible_applications(db, job_items=items)
 
 
+@router.api_route("/cron/discover", methods=["GET", "POST"])
+def api_cron_discover(db: Session = Depends(get_db)):
+    """Cloud scheduler entrypoint: runs every 2 hours to discover latest jobs and queue eligible auto-apply packets."""
+    from datetime import datetime, timezone
+
+    state = control_plane.get_or_create_control_state(db)
+    if state.emergency_kill_switch or state.global_status in ("paused", "stopped", "killed"):
+        return {
+            "status": "skipped",
+            "reason": f"Automation is {state.global_status} (kill_switch={state.emergency_kill_switch})",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    # Rotate focus queries safely across backend, AI, Java, and Full-Stack
+    hour_slot = datetime.now(timezone.utc).hour
+    queries = ["Python Backend", "AI Engineer", "Java Spring Boot", "Full-Stack"]
+    q = queries[(hour_slot // 2) % len(queries)]
+
+    disc = live_job_discovery.discover_live_jobs_from_internet(
+        db, query=q, location="India", limit=35, max_age="3d"
+    )
+    prep = live_job_discovery.auto_prepare_eligible_applications(db, job_items=disc.get("jobs", []))
+    security_defence.record_audit_log(
+        db,
+        "cloud_scheduler",
+        "cron:discover_2h",
+        "job_discovery",
+        q,
+        {
+            "discovered_count": len(disc.get("jobs", [])),
+            "prepared_count": prep.get("prepared_count", 0),
+            "newly_queued_count": prep.get("newly_queued_count", 0),
+        },
+    )
+    return {
+        "status": "ok",
+        "query": q,
+        "discovered_count": len(disc.get("jobs", [])),
+        "prepared_count": prep.get("prepared_count", 0),
+        "newly_queued_count": prep.get("newly_queued_count", 0),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 class ApplicationResultInput(BaseModel):
     job_id: str | None = None
     title: str = "Role"

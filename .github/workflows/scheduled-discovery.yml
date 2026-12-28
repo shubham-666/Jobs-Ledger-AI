@@ -1,0 +1,20 @@
+name: Scheduled 2-Hour Job Discovery & Auto-Prepare
+
+on:
+  schedule:
+    # Runs automatically every 2 hours (24/7 in the cloud, even when PC is off)
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  discover-and-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger CareerPilot AI 2-hour discovery & auto-prepare
+        run: |
+          echo "Calling /api/cron/discover at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          curl -sfS --max-time 120 -X POST \
+            -H "Content-Type: application/json" \
+            "https://jobs-ledger-ai-api-shubham666s-projects.vercel.app/api/cron/discover" | tee response.json
+          echo ""
