@@ -40,7 +40,7 @@ def build_multi_site_search_links(roles: list[str], locations: list[str]) -> lis
                 },
                 {
                     "source": "Naukri",
-                    "badge": "India",
+                    "badge": "India" if "india" in loc.lower() else "Jobs",
                     "role": role,
                     "location": loc,
                     "url": f"https://www.naukri.com/{slug}-jobs?k={q}&l={l}",
@@ -64,7 +64,10 @@ def build_multi_site_search_links(roles: list[str], locations: list[str]) -> lis
 
 
 def _strip_html(raw: str) -> str:
-    text = re.sub(r"<[^>]+>", " ", raw or "")
+    import html as _html
+    text = _html.unescape(raw or "")
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = _html.unescape(text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
 

@@ -476,7 +476,10 @@ export default function CareerPilotDashboard() {
                   type="button"
                   className="nav-btn"
                   aria-current={activeView === item.id ? "page" : undefined}
-                  onClick={() => setActiveView(item.id)}
+                  onClick={() => {
+                    setActiveView(item.id);
+                    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
                 >
                   <span>{item.label}</span>
                   {count !== null && count > 0 && <span className="nav-count">{count}</span>}
