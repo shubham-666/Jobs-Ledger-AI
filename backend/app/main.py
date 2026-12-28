@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.api.global_discovery_routes import discovery_router
 from app.api.routes import router
 from app.api.v2_routes import v1_router
 from app.core.config import get_settings
@@ -62,6 +63,7 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(v1_router)
+    app.include_router(discovery_router)
 
     frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
     if frontend_dir.exists() and (frontend_dir / "index.html").exists():
