@@ -1,0 +1,23 @@
+# CareerPilot AI — Playwright Auto-Apply Worker Container
+# Usage on Windows 11 Docker Desktop:
+#   docker build -f ops/Dockerfile.worker -t careerpilot-worker .
+#   docker run --rm -v "C:\path\to\your\folder:/data" careerpilot-worker \
+#     --api https://jobs-ledger-ai-api-shubham666s-projects.vercel.app \
+#     --resume /data/my_resume.pdf \
+#     --mode dry-run
+
+FROM mcr.microsoft.com/playwright/python:v1.49.1-noble
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir playwright==1.49.1 httpx==0.28.1
+
+COPY backend/app ./app
+
+RUN mkdir -p /app/apply_snapshots /data
+
+ENTRYPOINT ["python", "-m", "app.workers.browser_apply_worker"]
+CMD ["--api", "https://jobs-ledger-ai-api-shubham666s-projects.vercel.app", "--resume", "/data/my_resume.pdf", "--mode", "dry-run"]
