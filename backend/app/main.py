@@ -19,13 +19,19 @@ from app.services.seed import seed_defaults
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    with SessionLocal() as db:
-        seed_defaults(db)
-        recover_interrupted_workflows(db)
+    try:
+        init_db()
+        with SessionLocal() as db:
+            seed_defaults(db)
+            recover_interrupted_workflows(db)
+    except Exception as exc:
+        print(f"[startup] DB initialization warning: {exc}")
     yield
-    with SessionLocal() as db:
-        graceful_shutdown_workflows(db)
+    try:
+        with SessionLocal() as db:
+            graceful_shutdown_workflows(db)
+    except Exception as exc:
+        print(f"[shutdown] Graceful shutdown warning: {exc}")
 
 
 def create_app() -> FastAPI:

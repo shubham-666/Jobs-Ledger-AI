@@ -19,7 +19,14 @@ if db_url.startswith("postgres://"):
 elif db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
 
-connect_args = {"check_same_thread": False} if db_url.startswith("sqlite") else {}
+if db_url.startswith("sqlite"):
+    connect_args = {"check_same_thread": False}
+else:
+    connect_args = {"connect_timeout": 10}
+    if ":6543/" in db_url or "pooler.supabase.com" in db_url:
+        # Supavisor transaction pooler does not support server-side prepared statements
+        connect_args["prepare_threshold"] = None
+
 engine = create_engine(db_url, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
 
