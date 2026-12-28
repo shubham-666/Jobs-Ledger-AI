@@ -36,6 +36,8 @@ def test_m01_newest_jobs_prioritized():
 
     assert (b_today, b_2d, b_5d, b_20d, b_unk) == ("24h", "3d", "7d", "older", "unknown")
     assert r_today < r_2d < r_5d < r_20d < r_unk
+    assert live_job_discovery.classify_job_category("Remote Office Assistant", [], "Daily email training") != "AI / LLM"
+    assert live_job_discovery.classify_job_category("Applied AI Engineer", ["llm"], "Build RAG agents") == "AI / LLM"
 
 
 # 2. Posting dates are not fabricated

@@ -34,10 +34,12 @@ JOB_CATEGORIES: list[tuple[str, list[str]]] = [
 
 
 def classify_job_category(title: str, tags: list[str] | None = None, desc: str = "") -> str:
-    text = f"{title} {' '.join(tags or [])} {desc[:300]}".lower()
+    text = f"{title} {' '.join(tags or [])} {desc[:250]}".lower()
     for cat, keywords in JOB_CATEGORIES:
-        if any(kw in text for kw in keywords):
-            return cat
+        for kw in keywords:
+            pat = r"\b" + re.escape(kw.strip()) + r"\b"
+            if re.search(pat, text):
+                return cat
     return "Software Engineering"
 
 
