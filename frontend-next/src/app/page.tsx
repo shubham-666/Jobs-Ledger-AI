@@ -154,6 +154,21 @@ export default function CareerPilotDashboard() {
   const [scanOutput, setScanOutput] = useState<any>(null);
   const [matchResult, setMatchResult] = useState<{ jobTitle: string; data: any } | null>(null);
   const [opsOutput, setOpsOutput] = useState<any>(null);
+  const [preparedPackets, setPreparedPackets] = useState<any[]>([]);
+  const [profile, setProfile] = useState<any>({
+    full_name: "",
+    email: "",
+    phone: "",
+    location: "India",
+    work_authorization: "India (No Sponsorship Required)",
+    requires_sponsorship: false,
+    min_salary_usd: 15000,
+    linkedin_url: "",
+    github_url: "",
+    portfolio_url: "",
+    notice_period: "Immediate / 30 days",
+    skills: [],
+  });
   const didAutoLoad = useRef(false);
 
   const safeFetch = useCallback(
@@ -206,6 +221,7 @@ export default function CareerPilotDashboard() {
     }
     const tasks = [
       safeFetch("/api/control/overview").then(setOverview).catch(() => {}),
+      safeFetch("/api/profile").then((p) => p && setProfile(p)).catch(() => {}),
       safeFetch("/api/documents").then(setDocs).catch(() => {}),
       safeFetch("/api/applications").then(setApps).catch(() => {}),
       safeFetch("/api/workflows").then(setWorkflows).catch(() => {}),
@@ -229,12 +245,12 @@ export default function CareerPilotDashboard() {
       setQuery(q);
       setLocation(loc);
       setLoadingJobs(true);
-      setBanner({ kind: "info", text: `Searching live jobs for "${q}" (${loc}) across Remotive, Arbeitnow, The Muse & Jobicy...` });
+      setBanner({ kind: "info", text: `Searching live jobs for "${q}" (${loc}) across Remotive, Arbeitnow, Jobicy, The Muse & RemoteOK...` });
       try {
         const data = await safeFetch("/api/jobs/discover-live", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q, location: loc, limit: 16 }),
+          body: JSON.stringify({ query: q, location: loc, limit: 60 }),
         });
         const newJobs: JobItem[] = Array.isArray(data.jobs) ? data.jobs : [];
         const links: SearchLink[] = Array.isArray(data.linkedin_search_links) ? data.linkedin_search_links : [];
@@ -399,14 +415,38 @@ export default function CareerPilotDashboard() {
   async function autoPrepareAll() {
     setBusyAction("auto-prepare");
     try {
-      const res = await safeFetch("/api/applications/auto-prepare", { method: "POST" });
+      const eligible = jobs.filter((j) => j.eligible !== false && (j.match_score ?? 0) >= 80);
+      const res = await safeFetch("/api/applications/auto-prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_items: eligible.length ? eligible : jobs.slice(0, 20) }),
+      });
+      setPreparedPackets(res.items || []);
       setBanner({
         kind: "ok",
-        text: `Auto-prepared ${res.prepared_count} eligible jobs (${res.permission_mode} mode). Check Approvals tab to confirm submissions.`,
+        text: `Auto-filled ${res.prepared_count} application packets (${res.permission_mode} mode). Open Applications or Auto Workflows to view packets & run the Playwright submitter.`,
       });
       await refreshMeta();
     } catch (e: any) {
       setBanner({ kind: "error", text: e.message });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyAction("save-profile");
+    try {
+      const updated = await safeFetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(profile),
+      });
+      setProfile(updated);
+      setBanner({ kind: "ok", text: "Career Profile saved! All future auto-fill packets will use these details." });
+    } catch (err: any) {
+      setBanner({ kind: "error", text: err.message });
     } finally {
       setBusyAction(null);
     }
@@ -925,23 +965,104 @@ export default function CareerPilotDashboard() {
           {/* CAREER PROFILE */}
           {activeView === "Career Profile" && (
             <div className="card">
-              <h3>Verified Candidate Fact Model</h3>
-              <p className="card-desc">Every candidate fact stores value, source, verification status, timestamp, and correction history. AI suggestions can never become verified facts automatically.</p>
-              <div className="list-stack" style={{ marginTop: "1rem" }}>
-                <div className="list-row"><span><strong>Authorization Default (India)</strong> — No sponsorship required</span><span className="badge badge-ok">Verified Policy</span></div>
-                <div className="list-row"><span><strong>International Roles</strong> — Sponsorship required unless explicitly verified</span><span className="badge badge-info">Strict Rule</span></div>
-                <div className="list-row"><span><strong>Supabase Project</strong> — {process.env.NEXT_PUBLIC_SUPABASE_URL || "https://hxccrcxvieqaorxbxmqv.supabase.co"}</span><span className="badge badge-ok">Migrated</span></div>
-              </div>
+              <h3>Candidate Profile (Auto-Fill Source)</h3>
+              <p className="card-desc">
+                Uploading a resume in <strong>Resume Manager</strong> auto-populates these fields. Edit and verify them here before running auto-fill or the Playwright submitter.
+              </p>
+              <form onSubmit={saveProfile} style={{ display: "grid", gap: "0.75rem", marginTop: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Full Name
+                  <input className="input" value={profile.full_name || ""} onChange={(e) => setProfile({ ...profile, full_name: e.target.value })} placeholder="Your full name" />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Email
+                  <input className="input" type="email" value={profile.email || ""} onChange={(e) => setProfile({ ...profile, email: e.target.value })} placeholder="you@example.com" />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Phone
+                  <input className="input" value={profile.phone || ""} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="+91 ..." />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Location
+                  <input className="input" value={profile.location || ""} onChange={(e) => setProfile({ ...profile, location: e.target.value })} placeholder="Bengaluru, India" />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  LinkedIn URL
+                  <input className="input" value={profile.linkedin_url || ""} onChange={(e) => setProfile({ ...profile, linkedin_url: e.target.value })} placeholder="https://linkedin.com/in/..." />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  GitHub URL
+                  <input className="input" value={profile.github_url || ""} onChange={(e) => setProfile({ ...profile, github_url: e.target.value })} placeholder="https://github.com/..." />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Portfolio URL
+                  <input className="input" value={profile.portfolio_url || ""} onChange={(e) => setProfile({ ...profile, portfolio_url: e.target.value })} placeholder="https://..." />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem" }}>
+                  Notice Period
+                  <input className="input" value={profile.notice_period || ""} onChange={(e) => setProfile({ ...profile, notice_period: e.target.value })} placeholder="Immediate / 30 days" />
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.84rem", marginTop: "1rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(profile.requires_sponsorship)}
+                    onChange={(e) => setProfile({ ...profile, requires_sponsorship: e.target.checked })}
+                  />
+                  Requires Visa Sponsorship (outside India)
+                </label>
+                <div style={{ display: "flex", alignItems: "flex-end" }}>
+                  <button type="submit" className="btn btn-primary" disabled={busyAction === "save-profile"}>
+                    {busyAction === "save-profile" ? "Saving..." : "Save Profile"}
+                  </button>
+                </div>
+              </form>
+              {Array.isArray(profile.skills) && profile.skills.length > 0 && (
+                <div className="job-tags" style={{ marginTop: "1rem" }}>
+                  {profile.skills.map((s: string) => (
+                    <span key={s} className="tag">{s}</span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
           {/* APPLICATION PIPELINE */}
           {activeView === "Application Pipeline" && (
             <div className="card">
-              <h3>Application Lifecycle &amp; Reconciliation</h3>
-              <p className="card-desc">12-point pre-submission validation, pre-submission snapshots, confirmation verification, and NEEDS_RECONCILIATION protection.</p>
-              {apps.length === 0 ? (
-                <div className="empty-state" style={{ marginTop: "1rem" }}>No submitted applications yet. Use Job Discovery → Queue for Approval or Auto-Prepare (≥80%).</div>
+              <div className="card-header">
+                <div>
+                  <h3>Application Lifecycle &amp; Auto-Fill Packets</h3>
+                  <p className="card-desc">12-point pre-submission validation, cover letter generation, and NEEDS_RECONCILIATION protection.</p>
+                </div>
+                <button type="button" className="btn btn-ok btn-sm" disabled={busyAction !== null} onClick={autoPrepareAll}>
+                  Auto-Prepare Eligible (≥80%)
+                </button>
+              </div>
+              {preparedPackets.length > 0 && (
+                <div style={{ marginBottom: "1.25rem" }}>
+                  <h4 style={{ margin: "0 0 0.5rem", fontSize: "0.92rem" }}>Auto-Filled Packets Ready ({preparedPackets.length})</h4>
+                  <div className="list-stack">
+                    {preparedPackets.map((p, i) => (
+                      <div key={i} className="list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                          <span><strong>{p.title}</strong> @ {p.company}</span>
+                          <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+                            <span className={`badge ${p.status === "pending_approval" ? "badge-warn" : "badge-ok"}`}>{p.status}</span>
+                            <a className="btn btn-primary btn-sm" href={p.application_url} target="_blank" rel="noreferrer">Open Site ↗</a>
+                          </div>
+                        </div>
+                        {p.autofill_preview && (
+                          <div style={{ fontSize: "0.78rem", color: "#475569", marginTop: "0.35rem" }}>
+                            Auto-filled: <strong>{p.autofill_preview.full_name}</strong> · {p.autofill_preview.email} · {p.autofill_preview.phone} · Sponsorship: {String(p.autofill_preview.requires_sponsorship)}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {apps.length === 0 && preparedPackets.length === 0 ? (
+                <div className="empty-state" style={{ marginTop: "1rem" }}>No prepared or submitted applications yet. Click <strong>Auto-Prepare Eligible (≥80%)</strong> above or in Job Discovery.</div>
               ) : (
                 <div className="list-stack" style={{ marginTop: "1rem" }}>
                   {apps.map((a) => (
@@ -958,12 +1079,30 @@ export default function CareerPilotDashboard() {
           {/* AUTO APPLICATIONS */}
           {activeView === "Auto Applications" && (
             <div className="card">
-              <h3>Durable Workflows</h3>
-              <p className="card-desc">Checkpoints, exponential backoff with provider-aware retry, dead-letter queue, and crash/deployment recovery.</p>
+              <h3>Playwright Browser Auto-Apply Worker</h3>
+              <p className="card-desc">
+                Vercel serverless functions cannot run headless Chromium. Run the included compliant Playwright worker on your Windows 11 PC or a Docker worker host to automatically open each company site, fill your details from your resume, attach your PDF, take a screenshot, pause on CAPTCHA/MFA (never bypassing), and submit when authorized:
+              </p>
+              <pre className="code-box">{`# 1. Install Playwright inside backend/
+pip install playwright httpx
+playwright install chromium
+
+# 2. Dry-run (opens every company site, fills details + uploads resume, saves screenshot)
+python -m app.workers.browser_apply_worker \\
+  --api ${apiBase} \\
+  --resume ./my_resume.pdf \\
+  --mode dry-run
+
+# 3. Live submit (only after verifying dry-run & approvals)
+python -m app.workers.browser_apply_worker \\
+  --api ${apiBase} \\
+  --resume ./my_resume.pdf \\
+  --mode submit`}</pre>
+              <h3 style={{ marginTop: "1.25rem" }}>Durable Workflows</h3>
               {workflows.length === 0 ? (
-                <div className="empty-state" style={{ marginTop: "1rem" }}>No active workflow runs recorded yet.</div>
+                <div className="empty-state" style={{ marginTop: "0.75rem" }}>No active workflow runs recorded yet.</div>
               ) : (
-                <div className="list-stack" style={{ marginTop: "1rem" }}>
+                <div className="list-stack" style={{ marginTop: "0.75rem" }}>
                   {workflows.map((w) => (
                     <div key={w.id} className="list-row">
                       <span><strong>{w.workflow_type}</strong> — step: {w.current_step}</span>

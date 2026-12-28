@@ -30,6 +30,7 @@ class Settings(BaseSettings):
             "www.arbeitnow.com",
             "www.themuse.com",
             "jobicy.com",
+            "remoteok.com",
             "gmail.googleapis.com",
             "careers.example.com",
         ]

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.entities import (
     ApplicationRecord,
+    CandidateProfile,
     DocumentVersion,
     EmailThread,
     IncidentLog,
@@ -31,6 +32,7 @@ from app.services import (
     monitoring,
     notifications,
     privacy_control,
+    resume_autofill,
     security_defence,
 )
 
@@ -376,7 +378,89 @@ def api_list_jobs(db: Session = Depends(get_db)):
 class LiveDiscoverInput(BaseModel):
     query: str = "Python Backend"
     location: str = "India"
-    limit: int = 8
+    limit: int = 60
+
+
+class AutoPrepareInput(BaseModel):
+    job_items: list[dict[str, Any]] | None = None
+
+
+class ProfileUpdateInput(BaseModel):
+    full_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    location: str | None = None
+    work_authorization: str | None = None
+    requires_sponsorship: bool | None = None
+    min_salary_usd: float | None = None
+    linkedin_url: str | None = None
+    github_url: str | None = None
+    portfolio_url: str | None = None
+    notice_period: str | None = None
+    skills: list[str] | None = None
+
+
+@router.get("/profile")
+def api_get_profile(db: Session = Depends(get_db)):
+    p = db.query(CandidateProfile).filter(CandidateProfile.id == "default-candidate").first()
+    if not p:
+        p = CandidateProfile(id="default-candidate")
+        db.add(p)
+        db.commit()
+        db.refresh(p)
+    facts = p.verified_facts_json or {}
+    return {
+        "full_name": p.full_name,
+        "email": p.email,
+        "phone": p.phone,
+        "location": p.location,
+        "work_authorization": p.work_authorization,
+        "requires_sponsorship": p.requires_sponsorship,
+        "min_salary_usd": p.min_salary_usd,
+        "linkedin_url": facts.get("linkedin_url", ""),
+        "github_url": facts.get("github_url", ""),
+        "portfolio_url": facts.get("portfolio_url", ""),
+        "notice_period": facts.get("notice_period", "Immediate / 30 days"),
+        "skills": facts.get("skills", []),
+    }
+
+
+@router.put("/profile")
+def api_update_profile(body: ProfileUpdateInput, db: Session = Depends(get_db)):
+    p = db.query(CandidateProfile).filter(CandidateProfile.id == "default-candidate").first()
+    if not p:
+        p = CandidateProfile(id="default-candidate")
+        db.add(p)
+    if body.full_name is not None:
+        p.full_name = body.full_name
+    if body.email is not None:
+        p.email = body.email
+    if body.phone is not None:
+        p.phone = body.phone
+    if body.location is not None:
+        p.location = body.location
+    if body.work_authorization is not None:
+        p.work_authorization = body.work_authorization
+    if body.requires_sponsorship is not None:
+        p.requires_sponsorship = body.requires_sponsorship
+    if body.min_salary_usd is not None:
+        p.min_salary_usd = body.min_salary_usd
+    facts = dict(p.verified_facts_json or {})
+    if body.linkedin_url is not None:
+        facts["linkedin_url"] = body.linkedin_url
+    if body.github_url is not None:
+        facts["github_url"] = body.github_url
+    if body.portfolio_url is not None:
+        facts["portfolio_url"] = body.portfolio_url
+    if body.notice_period is not None:
+        facts["notice_period"] = body.notice_period
+    if body.skills is not None:
+        facts["skills"] = body.skills
+    p.verified_facts_json = facts
+    db.commit()
+    db.refresh(p)
+    security_defence.record_audit_log(db, "user", "profile:update", "candidate_profile", p.id)
+    return api_get_profile(db)
 
 
 @router.post("/jobs/discover-live")
@@ -387,13 +471,14 @@ def api_discover_live_jobs(body: LiveDiscoverInput, db: Session = Depends(get_db
 
 
 @router.post("/applications/auto-prepare")
-def api_auto_prepare_eligible(db: Session = Depends(get_db)):
-    return live_job_discovery.auto_prepare_eligible_applications(db)
+def api_auto_prepare_eligible(body: AutoPrepareInput | None = None, db: Session = Depends(get_db)):
+    items = body.job_items if body else None
+    return live_job_discovery.auto_prepare_eligible_applications(db, job_items=items)
 
 
 @router.post("/documents/screen")
 async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    """Upload and screen a PDF/DOCX/TXT resume safely with text extraction and prompt-injection scanning."""
+    """Upload and screen a PDF/DOCX/TXT resume, scan for prompt injection, and auto-extract profile fields."""
     filename = file.filename or "resume.pdf"
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in ("pdf", "docx", "txt"):
@@ -427,15 +512,18 @@ async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(
             Path(tmp_path).unlink()
 
     scan = security_defence.scan_and_wrap_untrusted_data(extracted_text, source_type="uploaded_resume")
-    known_skills = ["python", "java", "spring boot", "fastapi", "postgresql", "sql", "docker", "kubernetes", "react", "typescript", "next.js", "ai", "llm", "langgraph"]
-    found_skills = [s for s in known_skills if s in scan.sanitized_text.lower()]
+    extracted_profile = resume_autofill.extract_profile_from_resume_text(scan.sanitized_text)
+    if not scan.injection_detected:
+        resume_autofill.apply_extracted_fields_to_profile(db, extracted_profile)
+
     return {
         "ok": True,
         "filename": filename,
         "format": ext,
         "word_count": len(scan.sanitized_text.split()),
         "injection_detected": scan.injection_detected,
-        "extracted_skills": found_skills,
+        "extracted_skills": extracted_profile["skills"],
+        "extracted_profile": extracted_profile,
         "qa_passed": len(scan.sanitized_text.strip()) > 30 and not scan.injection_detected,
         "preview": scan.sanitized_text[:800],
     }
