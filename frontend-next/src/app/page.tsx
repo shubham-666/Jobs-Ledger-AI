@@ -75,6 +75,20 @@ const QUICK_ROLES = [
   "React TypeScript",
 ];
 
+const JOB_CATEGORIES = [
+  "All",
+  "AI / LLM",
+  "Java / Spring",
+  "Python",
+  "Full-Stack",
+  "Backend",
+  "Frontend",
+  "DevOps / Cloud",
+  "Data / ML",
+  "QA / Testing",
+  "Software Engineering",
+];
+
 interface JobItem {
   id: string;
   source?: string;
@@ -83,6 +97,12 @@ interface JobItem {
   location?: string;
   salary?: string;
   posted_at?: string;
+  freshness?: string;
+  category?: string;
+  platform?: string;
+  account_required?: boolean;
+  permission_state?: string;
+  automation_allowed?: boolean;
   tags?: string[];
   snippet?: string;
   application_url: string;
@@ -132,9 +152,18 @@ export default function CareerPilotDashboard() {
   const [sources, setSources] = useState<any[]>([]);
   const [metrics, setMetrics] = useState<any>(null);
 
+  // Autonomous Engine & Vault state
+  const [vaultAccounts, setVaultAccounts] = useState<any[]>([]);
+  const [vaultDomain, setVaultDomain] = useState("");
+  const [vaultEmail, setVaultEmail] = useState("");
+  const [latestMetrics, setLatestMetrics] = useState<any>(null);
+
   // Filters & forms
   const [query, setQuery] = useState("Python Backend");
   const [location, setLocation] = useState("India");
+  const [maxAge, setMaxAge] = useState<"all" | "24h" | "3d" | "7d">("all");
+  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [customSiteUrl, setCustomSiteUrl] = useState("");
   const [filterText, setFilterText] = useState("");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [onlyEligible80, setOnlyEligible80] = useState(false);
@@ -234,29 +263,54 @@ export default function CareerPilotDashboard() {
       safeFetch("/api/v1/country-risk").then(setCountryRisks).catch(() => {}),
       safeFetch("/api/v1/compliance/sources").then(setSources).catch(() => {}),
       safeFetch("/api/ops/metrics").then(setMetrics).catch(() => {}),
+      safeFetch("/api/autonomous/vault").then((d) => setVaultAccounts(Array.isArray(d) ? d : [])).catch(() => {}),
     ];
     await Promise.all(tasks);
   }, [safeFetch]);
 
   const discoverLiveJobs = useCallback(
-    async (customQuery?: string, customLocation?: string) => {
+    async (
+      customQuery?: string,
+      customLocation?: string,
+      opts?: { maxAge?: "all" | "24h" | "3d" | "7d"; category?: string; customSite?: string }
+    ) => {
       const q = (customQuery ?? query).trim() || "Python Backend";
       const loc = (customLocation ?? location).trim() || "India";
+      const age = opts?.maxAge ?? maxAge;
+      const cat = opts?.category ?? categoryFilter;
+      const site = (opts?.customSite ?? customSiteUrl).trim();
       setQuery(q);
       setLocation(loc);
       setLoadingJobs(true);
-      setBanner({ kind: "info", text: `Searching live jobs for "${q}" (${loc}) across Remotive, Arbeitnow, Jobicy, The Muse & RemoteOK...` });
+      setBanner({
+        kind: "info",
+        text: `Searching newest jobs for "${q}" (${loc}${age !== "all" ? `, last ${age}` : ""}) across public APIs${site ? " + custom career site" : ""}...`,
+      });
       try {
         const data = await safeFetch("/api/jobs/discover-live", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q, location: loc, limit: 60 }),
+          body: JSON.stringify({
+            query: q,
+            location: loc,
+            limit: 60,
+            max_age: age,
+            category: cat === "All" ? "" : cat,
+            custom_sites: site ? [site] : [],
+          }),
         });
         const newJobs: JobItem[] = Array.isArray(data.jobs) ? data.jobs : [];
         const links: SearchLink[] = Array.isArray(data.linkedin_search_links) ? data.linkedin_search_links : [];
         persistJobs(newJobs, links);
         setSourceCounts(data.source_counts || {});
         setSourceFilter("All");
+        safeFetch("/api/autonomous/metrics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobs: newJobs }),
+        })
+          .then(setLatestMetrics)
+          .catch(() => {});
         if (newJobs.length > 0) {
           setBanner({
             kind: "ok",
@@ -265,7 +319,7 @@ export default function CareerPilotDashboard() {
         } else {
           setBanner({
             kind: "info",
-            text: `No direct API jobs matched "${q}". Try a broader role like "Python" or "Software Engineer", or open the LinkedIn/Naukri links below.`,
+            text: `No direct API jobs matched "${q}" with the selected filters. Try broadening the freshness window or category, or open the LinkedIn/Naukri links below.`,
           });
         }
         await refreshMeta();
@@ -275,7 +329,7 @@ export default function CareerPilotDashboard() {
         setLoadingJobs(false);
       }
     },
-    [query, location, safeFetch, persistJobs, refreshMeta]
+    [query, location, maxAge, categoryFilter, customSiteUrl, safeFetch, persistJobs, refreshMeta]
   );
 
   useEffect(() => {
@@ -452,6 +506,48 @@ export default function CareerPilotDashboard() {
     }
   }
 
+  async function addVaultAccount(e: React.FormEvent) {
+    e.preventDefault();
+    if (!vaultDomain.trim() || !vaultEmail.trim()) return;
+    setBusyAction("vault-add");
+    try {
+      const res = await safeFetch("/api/autonomous/vault", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          employer_domain: vaultDomain.trim(),
+          account_email: vaultEmail.trim(),
+        }),
+      });
+      setBanner({
+        kind: "ok",
+        text: res.created
+          ? `Created encrypted credential for ${res.domain} (password masked & vaulted).`
+          : `Existing credential detected for ${res.domain} — duplicate avoided.`,
+      });
+      setVaultDomain("");
+      setVaultEmail("");
+      await refreshMeta();
+    } catch (err: any) {
+      setBanner({ kind: "error", text: err.message });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function deleteVaultAccount(domain: string) {
+    setBusyAction(`vault-del-${domain}`);
+    try {
+      await safeFetch(`/api/autonomous/vault/${encodeURIComponent(domain)}`, { method: "DELETE" });
+      setBanner({ kind: "info", text: `Deleted vaulted credential for ${domain}.` });
+      await refreshMeta();
+    } catch (err: any) {
+      setBanner({ kind: "error", text: err.message });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   const availableSources = useMemo(() => {
     const s = new Set<string>();
     jobs.forEach((j) => {
@@ -462,18 +558,25 @@ export default function CareerPilotDashboard() {
 
   const filteredJobs = useMemo(() => {
     const q = filterText.trim().toLowerCase();
+    const ageRank: Record<string, number> = { "24h": 0, "3d": 1, "7d": 2, older: 3, unknown: 99 };
+    const maxRank = maxAge === "all" ? 99 : ageRank[maxAge];
     return jobs.filter((j) => {
       if (activeView === "Recommended Jobs" || onlyEligible80) {
         if ((j.match_score ?? 0) < 80 || j.eligible === false) return false;
       }
       if (sourceFilter !== "All" && j.source !== sourceFilter) return false;
+      if (categoryFilter !== "All" && (j.category || "Software Engineering") !== categoryFilter) return false;
+      if (maxAge !== "all") {
+        const jr = ageRank[j.freshness || "unknown"] ?? 99;
+        if (jr > maxRank) return false;
+      }
       if (q) {
-        const hay = `${j.title} ${j.company} ${j.location || ""} ${(j.tags || []).join(" ")}`.toLowerCase();
+        const hay = `${j.title} ${j.company} ${j.location || ""} ${j.category || ""} ${j.platform || ""} ${(j.tags || []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [jobs, activeView, onlyEligible80, sourceFilter, filterText]);
+  }, [jobs, activeView, onlyEligible80, sourceFilter, categoryFilter, maxAge, filterText]);
 
   const eligibleCount = useMemo(
     () => jobs.filter((j) => (j.match_score ?? 0) >= 80 && j.eligible !== false).length,
@@ -711,6 +814,21 @@ export default function CareerPilotDashboard() {
                     placeholder="Location (e.g. India, Remote)"
                     aria-label="Job location"
                   />
+                  <select
+                    className="input"
+                    style={{ width: "145px" }}
+                    value={maxAge}
+                    onChange={(e) => {
+                      const v = e.target.value as "all" | "24h" | "3d" | "7d";
+                      setMaxAge(v);
+                    }}
+                    aria-label="Freshness window"
+                  >
+                    <option value="all">All dates</option>
+                    <option value="24h">Last 24 hours</option>
+                    <option value="3d">Last 3 days</option>
+                    <option value="7d">Last 7 days</option>
+                  </select>
                   <button type="submit" className="btn btn-primary" disabled={loadingJobs}>
                     {loadingJobs ? "Searching..." : "Search Live Jobs"}
                   </button>
@@ -718,6 +836,25 @@ export default function CareerPilotDashboard() {
                     Auto-Prepare (≥80%)
                   </button>
                 </form>
+
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.65rem" }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: "260px" }}
+                    value={customSiteUrl}
+                    onChange={(e) => setCustomSiteUrl(e.target.value)}
+                    placeholder="Optional personal/company career board (e.g. boards.greenhouse.io/stripe or jobs.lever.co/vercel)"
+                    aria-label="Custom company career site URL"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={loadingJobs || !customSiteUrl.trim()}
+                    onClick={() => discoverLiveJobs(query, location, { customSite: customSiteUrl })}
+                  >
+                    Scan Career Site
+                  </button>
+                </div>
 
                 <div className="chips" aria-label="Quick role searches">
                   {QUICK_ROLES.map((r) => (
@@ -731,7 +868,40 @@ export default function CareerPilotDashboard() {
                     </button>
                   ))}
                 </div>
+
+                <div className="chips" aria-label="Job categories" style={{ marginTop: "0.5rem" }}>
+                  {JOB_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`chip ${categoryFilter === cat ? "chip-active" : ""}`}
+                      onClick={() => setCategoryFilter(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {latestMetrics && (
+                <div className="stats-grid">
+                  <div className="stat-card">
+                    <div className="stat-label">Last 24h Fresh</div>
+                    <div className="stat-value">{latestMetrics.jobs_last_24h ?? 0}</div>
+                    <div className="stat-hint">Prioritized newest first</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-label">Eligible ≥80%</div>
+                    <div className="stat-value">{latestMetrics.jobs_eligible_80_plus ?? eligibleCount}</div>
+                    <div className="stat-hint">Out of {latestMetrics.jobs_total_discovered ?? jobs.length} screened</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-label">Expired Avoided</div>
+                    <div className="stat-value">{latestMetrics.expired_jobs_avoided ?? 0}</div>
+                    <div className="stat-hint">Submitted: {latestMetrics.applications_submitted ?? 0}</div>
+                  </div>
+                </div>
+              )}
 
               {/* Direct Links for LinkedIn / Naukri / Indeed / Wellfound */}
               {searchLinks.length > 0 && (
@@ -814,10 +984,10 @@ export default function CareerPilotDashboard() {
                 )}
 
                 {loadingJobs ? (
-                  <div className="empty-state">Fetching latest jobs from Remotive, Arbeitnow, The Muse, and Jobicy...</div>
+                  <div className="empty-state">Fetching latest jobs from Remotive, Arbeitnow, The Muse, Jobicy, RemoteOK &amp; custom career boards...</div>
                 ) : filteredJobs.length === 0 ? (
                   <div className="empty-state">
-                    No jobs match the current filters. Click <strong>Search Live Jobs</strong> or pick a quick role chip above.
+                    No jobs match the current filters. Click <strong>Search Live Jobs</strong> or broaden freshness/category filters above.
                   </div>
                 ) : (
                   <div className="job-grid">
@@ -833,11 +1003,23 @@ export default function CareerPilotDashboard() {
                                 <strong>{j.company}</strong>
                                 {j.location && <span>{j.location}</span>}
                                 {j.salary && j.salary !== "Not disclosed" && <span>{j.salary}</span>}
-                                {j.posted_at && <span>Posted: {j.posted_at}</span>}
+                                <span>{j.posted_at ? `Posted: ${j.posted_at}` : "Date not provided"}</span>
                               </div>
                             </div>
                             <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                              {j.freshness && j.freshness !== "unknown" && (
+                                <span className={`badge ${j.freshness === "24h" ? "badge-ok" : j.freshness === "3d" ? "badge-info" : ""}`}>
+                                  {j.freshness}
+                                </span>
+                              )}
+                              {j.category && <span className="badge">{j.category}</span>}
                               {j.source && <span className="badge badge-info">{j.source}</span>}
+                              {j.platform && j.platform !== "direct" && <span className="badge">{j.platform}</span>}
+                              {j.permission_state && (
+                                <span className={`badge ${j.automation_allowed ? "badge-ok" : "badge-warn"}`}>
+                                  {j.permission_state.replace(/_/g, " ")}
+                                </span>
+                              )}
                               <span className={`badge ${isApply ? "badge-ok" : "badge-warn"}`}>
                                 {j.match_score !== undefined ? `${score}% Match` : "Not scored"}
                               </span>
@@ -1234,41 +1416,95 @@ python -m app.workers.browser_apply_worker \\
 
           {/* INTEGRATIONS */}
           {activeView === "Integrations" && (
-            <div className="card">
-              <div className="card-header">
-                <h3>Gmail OAuth &amp; Source Compliance Registry</h3>
-                <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => safeFetch("/api/email/oauth/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account_email: "candidate@gmail.com" }) }).then(() => { setBanner({ kind: "ok", text: "Gmail OAuth connected (demo token_ref)." }); refreshMeta(); })}
-                  >
-                    Connect Gmail OAuth
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => safeFetch("/api/email/oauth/revoke", { method: "POST" }).then(() => { setBanner({ kind: "info", text: "Gmail OAuth revoked." }); refreshMeta(); })}
-                  >
-                    Revoke Gmail
-                  </button>
+            <>
+              <div className="card">
+                <div className="card-header">
+                  <h3>Gmail OAuth &amp; Source Compliance Registry</h3>
+                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => safeFetch("/api/email/oauth/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account_email: "candidate@gmail.com" }) }).then(() => { setBanner({ kind: "ok", text: "Gmail OAuth connected (demo token_ref)." }); refreshMeta(); })}
+                    >
+                      Connect Gmail OAuth
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => safeFetch("/api/email/oauth/revoke", { method: "POST" }).then(() => { setBanner({ kind: "info", text: "Gmail OAuth revoked." }); refreshMeta(); })}
+                    >
+                      Revoke Gmail
+                    </button>
+                  </div>
                 </div>
+                {sources.length === 0 ? (
+                  <div className="empty-state">Live authorized public APIs enabled: Remotive, Arbeitnow, The Muse, Jobicy.</div>
+                ) : (
+                  <div className="list-stack">
+                    {sources.map((s) => (
+                      <div key={s.source_name} className="list-row">
+                        <span><strong>{s.source_name}</strong> ({s.integration_type})</span>
+                        <span className={`badge ${s.automation_permitted ? "badge-ok" : "badge-danger"}`}>
+                          {s.automation_permitted ? "Permitted" : "Suspended"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              {sources.length === 0 ? (
-                <div className="empty-state">Live authorized public APIs enabled: Remotive, Arbeitnow, The Muse, Jobicy.</div>
-              ) : (
-                <div className="list-stack">
-                  {sources.map((s) => (
-                    <div key={s.source_name} className="list-row">
-                      <span><strong>{s.source_name}</strong> ({s.integration_type})</span>
-                      <span className={`badge ${s.automation_permitted ? "badge-ok" : "badge-danger"}`}>
-                        {s.automation_permitted ? "Permitted" : "Suspended"}
-                      </span>
-                    </div>
-                  ))}
+
+              <div className="card" style={{ marginTop: "1rem" }}>
+                <div className="card-header">
+                  <div>
+                    <h3>Employer Credential Vault ({vaultAccounts.length})</h3>
+                    <p className="card-desc">Stores unique, strong, encrypted passwords per employer domain. Duplicate accounts are automatically prevented; plaintext passwords are never displayed or logged.</p>
+                  </div>
                 </div>
-              )}
-            </div>
+                <form onSubmit={addVaultAccount} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.85rem" }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: "180px" }}
+                    value={vaultDomain}
+                    onChange={(e) => setVaultDomain(e.target.value)}
+                    placeholder="Employer domain (e.g. stripe.com)"
+                    aria-label="Employer domain"
+                  />
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: "200px" }}
+                    type="email"
+                    value={vaultEmail}
+                    onChange={(e) => setVaultEmail(e.target.value)}
+                    placeholder="Authorized account email"
+                    aria-label="Vault account email"
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={busyAction === "vault-add"}>
+                    {busyAction === "vault-add" ? "Saving..." : "Create / Check Account"}
+                  </button>
+                </form>
+                {vaultAccounts.length === 0 ? (
+                  <div className="empty-state">No employer portal credentials stored yet.</div>
+                ) : (
+                  <div className="list-stack">
+                    {vaultAccounts.map((acc: any) => (
+                      <div key={acc.domain} className="list-row">
+                        <span>
+                          <strong>{acc.domain}</strong> · {acc.account_email} · <span className="badge">{acc.password_masked || "••••••••••••"}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busyAction === `vault-del-${acc.domain}`}
+                          onClick={() => deleteVaultAccount(acc.domain)}
+                        >
+                          Revoke / Delete
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {/* APPROVALS */}

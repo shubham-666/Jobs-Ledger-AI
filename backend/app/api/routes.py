@@ -22,6 +22,7 @@ from app.models.entities import (
 )
 from app.services import (
     application_validator,
+    autonomous_engine,
     control_plane,
     cost_manager,
     document_qa,
@@ -379,6 +380,9 @@ class LiveDiscoverInput(BaseModel):
     query: str = "Python Backend"
     location: str = "India"
     limit: int = 60
+    max_age: str = "all"
+    category: str = ""
+    custom_sites: list[str] | None = None
 
 
 class AutoPrepareInput(BaseModel):
@@ -466,8 +470,76 @@ def api_update_profile(body: ProfileUpdateInput, db: Session = Depends(get_db)):
 @router.post("/jobs/discover-live")
 def api_discover_live_jobs(body: LiveDiscoverInput, db: Session = Depends(get_db)):
     return live_job_discovery.discover_live_jobs_from_internet(
-        db, query=body.query, location=body.location, limit=body.limit
+        db,
+        query=body.query,
+        location=body.location,
+        limit=body.limit,
+        max_age=body.max_age,
+        category=body.category,
+        custom_sites=body.custom_sites,
     )
+
+
+class InspectDestinationInput(BaseModel):
+    application_url: str
+    employer_name: str = ""
+
+
+class VaultCreateInput(BaseModel):
+    employer_domain: str
+    account_email: str
+    permission_state: str = "EMPLOYER_PORTAL_AUTOMATION_ALLOWED"
+
+
+class FormMapInput(BaseModel):
+    field_labels: list[str]
+
+
+class MetricsInput(BaseModel):
+    jobs: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/autonomous/inspect-destination")
+def api_inspect_destination(body: InspectDestinationInput):
+    return autonomous_engine.inspect_job_destination(body.application_url, body.employer_name)
+
+
+@router.get("/autonomous/vault")
+def api_list_vault():
+    return autonomous_engine.list_vault_accounts()
+
+
+@router.post("/autonomous/vault")
+def api_create_vault_account(body: VaultCreateInput, db: Session = Depends(get_db)):
+    try:
+        res = autonomous_engine.create_or_get_employer_credential(
+            body.employer_domain, body.account_email, body.permission_state
+        )
+        security_defence.record_audit_log(
+            db, "user", "vault:credential", "employer_vault", res["domain"], {"created": res["created"]}
+        )
+        return res
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/autonomous/vault/{domain}")
+def api_delete_vault_account(domain: str, db: Session = Depends(get_db)):
+    removed = autonomous_engine.delete_vault_account(domain)
+    security_defence.record_audit_log(db, "user", "vault:delete", "employer_vault", domain, {"removed": removed})
+    return {"domain": domain, "deleted": removed}
+
+
+@router.post("/autonomous/form-map")
+def api_form_map(body: FormMapInput, db: Session = Depends(get_db)):
+    prof = api_get_profile(db)
+    return autonomous_engine.map_form_fields_to_verified_facts(body.field_labels, prof)
+
+
+@router.post("/autonomous/metrics")
+def api_autonomous_metrics(body: MetricsInput, db: Session = Depends(get_db)):
+    apps = [{"status": a.status} for a in db.query(ApplicationRecord).all()]
+    return autonomous_engine.compute_latest_job_metrics(body.jobs, apps)
 
 
 @router.post("/applications/auto-prepare")

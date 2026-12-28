@@ -31,6 +31,8 @@ class Settings(BaseSettings):
             "www.themuse.com",
             "jobicy.com",
             "remoteok.com",
+            "boards-api.greenhouse.io",
+            "api.lever.co",
             "gmail.googleapis.com",
             "careers.example.com",
         ]

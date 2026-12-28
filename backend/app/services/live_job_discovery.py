@@ -3,6 +3,7 @@ from __future__ import annotations
 import html as _html
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.entities import CandidateProfile, DocumentVersion, JobPosting
 from app.services import (
-    application_validator,
+    autonomous_engine,
     control_plane,
     document_qa,
     job_quality,
@@ -19,9 +20,49 @@ from app.services import (
     notifications,
 )
 
+JOB_CATEGORIES: list[tuple[str, list[str]]] = [
+    ("AI / LLM", ["ai", "llm", "genai", "agentic", "machine learning", "ml ", "langchain", "langgraph", "rag", "nlp"]),
+    ("Java / Spring", ["java", "spring boot", "spring", "jvm", "kotlin"]),
+    ("Python", ["python", "fastapi", "django", "flask", "pytest"]),
+    ("Full-Stack", ["full-stack", "full stack", "fullstack", "mern"]),
+    ("Backend", ["backend", "back-end", "back end", "api", "microservices", "golang", "node.js", "rust"]),
+    ("Frontend", ["frontend", "front-end", "react", "next.js", "vue", "angular", "typescript"]),
+    ("DevOps / Cloud", ["devops", "sre", "kubernetes", "docker", "terraform", "aws", "gcp", "azure", "cloud"]),
+    ("Data / ML", ["data engineer", "analytics", "spark", "airflow", "sql", "snowflake", "databricks"]),
+    ("QA / Testing", ["qa ", "quality assurance", "sdet", "automation test", "playwright", "selenium"]),
+]
+
+
+def classify_job_category(title: str, tags: list[str] | None = None, desc: str = "") -> str:
+    text = f"{title} {' '.join(tags or [])} {desc[:300]}".lower()
+    for cat, keywords in JOB_CATEGORIES:
+        if any(kw in text for kw in keywords):
+            return cat
+    return "Software Engineering"
+
+
+def compute_freshness(posted_at_str: str) -> tuple[str, int, str]:
+    """Never invent posting dates! Returns (bucket, sort_rank, clean_iso_date)."""
+    raw = (posted_at_str or "").strip()
+    if not raw or raw.lower() in ("recent", "unknown"):
+        return ("unknown", 99, "")
+    try:
+        iso_part = raw[:10]
+        dt = datetime.fromisoformat(iso_part).replace(tzinfo=timezone.utc)
+        age_hours = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+        if age_hours <= 24:
+            return ("24h", 0, iso_part)
+        if age_hours <= 72:
+            return ("3d", 1, iso_part)
+        if age_hours <= 168:
+            return ("7d", 2, iso_part)
+        return ("older", 3, iso_part)
+    except Exception:
+        return ("unknown", 99, "")
+
 
 def build_multi_site_search_links(roles: list[str], locations: list[str]) -> list[dict[str, str]]:
-    """Generate compliant latest (24h) job search URLs across LinkedIn, Naukri, Indeed, Wellfound, and Glassdoor."""
+    """Generate compliant latest (24h) job search URLs across LinkedIn, Naukri, Indeed, and Wellfound."""
     links: list[dict[str, str]] = []
     seen: set[str] = set()
     for role in roles[:2]:
@@ -93,11 +134,7 @@ def _relevance_match(text: str, query_tokens: list[str]) -> int:
 
 def _fetch_remotive(query: str, per_source: int) -> tuple[list[dict[str, Any]], str | None]:
     try:
-        r = httpx.get(
-            "https://remotive.com/api/remote-jobs",
-            params={"search": query, "limit": per_source},
-            timeout=8.0,
-        )
+        r = httpx.get("https://remotive.com/api/remote-jobs", params={"search": query, "limit": per_source}, timeout=8.0)
         if r.status_code != 200:
             return [], f"Remotive HTTP {r.status_code}"
         out = []
@@ -135,6 +172,10 @@ def _fetch_arbeitnow(query_tokens: list[str], per_source: int) -> tuple[list[dic
         picked = [j for sc, j in scored if sc > 0][:per_source] or [j for _, j in scored[:per_source]]
         out = []
         for item in picked:
+            created_ts = item.get("created_at")
+            posted = ""
+            if isinstance(created_ts, (int, float)) and created_ts > 0:
+                posted = datetime.fromtimestamp(created_ts, tz=timezone.utc).strftime("%Y-%m-%d")
             out.append({
                 "source": "Arbeitnow",
                 "title": item.get("title", "Backend Engineer"),
@@ -142,7 +183,7 @@ def _fetch_arbeitnow(query_tokens: list[str], per_source: int) -> tuple[list[dic
                 "url": item.get("url", "https://www.arbeitnow.com"),
                 "desc": item.get("description", ""),
                 "location": item.get("location", "Remote"),
-                "posted_at": "Recent",
+                "posted_at": posted,
                 "salary": "",
                 "tags": item.get("tags") or [],
             })
@@ -156,7 +197,6 @@ def _fetch_jobicy(query_tokens: list[str], per_source: int) -> tuple[list[dict[s
         tag = query_tokens[0] if query_tokens else "python"
         r = httpx.get("https://jobicy.com/api/v2/remote-jobs", params={"count": min(per_source, 50), "tag": tag}, timeout=8.0)
         if r.status_code != 200:
-            # Fallback without tag
             r = httpx.get("https://jobicy.com/api/v2/remote-jobs", params={"count": min(per_source, 30)}, timeout=8.0)
         if r.status_code != 200:
             return [], f"Jobicy HTTP {r.status_code}"
@@ -217,11 +257,7 @@ def _fetch_themuse(query_tokens: list[str], per_source: int) -> tuple[list[dict[
 
 def _fetch_remoteok(query_tokens: list[str], per_source: int) -> tuple[list[dict[str, Any]], str | None]:
     try:
-        r = httpx.get(
-            "https://remoteok.com/api",
-            headers={"User-Agent": "CareerPilotAI/2.0 (Job Discovery)"},
-            timeout=8.0,
-        )
+        r = httpx.get("https://remoteok.com/api", headers={"User-Agent": "CareerPilotAI/2.0"}, timeout=8.0)
         if r.status_code != 200:
             return [], f"RemoteOK HTTP {r.status_code}"
         raw = [x for x in r.json() if isinstance(x, dict) and x.get("position")]
@@ -252,6 +288,65 @@ def _fetch_remoteok(query_tokens: list[str], per_source: int) -> tuple[list[dict
         return [], f"RemoteOK: {exc}"
 
 
+def fetch_custom_career_site(site_url_or_slug: str, query_tokens: list[str], max_items: int = 10) -> tuple[list[dict[str, Any]], str | None]:
+    """Direct employer career site adapter for public Greenhouse & Lever boards (Section B)."""
+    raw = (site_url_or_slug or "").strip()
+    if not raw:
+        return [], None
+    try:
+        # Greenhouse board detection
+        gh_match = re.search(r"boards\.greenhouse\.io/([A-Za-z0-9\-_]+)", raw)
+        if gh_match:
+            slug = gh_match.group(1)
+            r = httpx.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"}, timeout=8.0)
+            if r.status_code == 200:
+                jobs = r.json().get("jobs", [])
+                jobs.sort(key=lambda j: _relevance_match(j.get("title", ""), query_tokens), reverse=True)
+                out = []
+                for item in jobs[:max_items]:
+                    out.append({
+                        "source": f"Greenhouse ({slug})",
+                        "title": item.get("title", "Engineer"),
+                        "company": slug.replace("-", " ").title(),
+                        "url": item.get("absolute_url", raw),
+                        "desc": item.get("content", ""),
+                        "location": (item.get("location") or {}).get("name", "Remote"),
+                        "posted_at": (item.get("updated_at") or "")[:10],
+                        "salary": "",
+                        "tags": [],
+                    })
+                return out, None
+
+        # Lever board detection
+        lv_match = re.search(r"jobs\.lever\.co/([A-Za-z0-9\-_]+)", raw)
+        if lv_match:
+            slug = lv_match.group(1)
+            r = httpx.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, timeout=8.0)
+            if r.status_code == 200:
+                jobs = r.json() if isinstance(r.json(), list) else []
+                jobs.sort(key=lambda j: _relevance_match(j.get("text", ""), query_tokens), reverse=True)
+                out = []
+                for item in jobs[:max_items]:
+                    ts = item.get("createdAt")
+                    posted = datetime.fromtimestamp(ts / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d") if ts else ""
+                    out.append({
+                        "source": f"Lever ({slug})",
+                        "title": item.get("text", "Engineer"),
+                        "company": slug.replace("-", " ").title(),
+                        "url": item.get("hostedUrl", raw),
+                        "desc": item.get("descriptionPlain", ""),
+                        "location": (item.get("categories") or {}).get("location", "Remote"),
+                        "posted_at": posted,
+                        "salary": "",
+                        "tags": [],
+                    })
+                return out, None
+
+        return [], f"Unsupported custom career board URL: {raw}. Use a Greenhouse (boards.greenhouse.io/<slug>) or Lever (jobs.lever.co/<slug>) link."
+    except Exception as exc:
+        return [], f"Custom site ({raw}): {exc}"
+
+
 def _store_and_score_fast(
     db: Session,
     item: dict[str, Any],
@@ -262,6 +357,9 @@ def _store_and_score_fast(
     tags = item.get("tags") or []
     job_skills = _extract_skills(f"{item['title']} {clean_desc} {' '.join(tags)}")
     required_skills = job_skills[:6] if job_skills else ["python", "backend", "api"]
+    category = classify_job_category(item["title"], tags, clean_desc)
+    freshness_bucket, freshness_rank, verified_posted_date = compute_freshness(item.get("posted_at", ""))
+    dest_info = autonomous_engine.inspect_job_destination(item["url"], item["company"])
 
     job = job_quality.analyze_and_store_job(
         db=db,
@@ -285,14 +383,22 @@ def _store_and_score_fast(
     return {
         "id": job.id,
         "source": item["source"],
+        "category": category,
         "title": job.title,
         "company": job.company,
         "location": job.location,
         "salary": item.get("salary") or "Not disclosed",
-        "posted_at": item.get("posted_at") or "Recent",
+        "posted_at": verified_posted_date,  # Empty string when unknown — never fabricated!
+        "freshness": freshness_bucket,
+        "freshness_rank": freshness_rank,
+        "first_discovered_at": datetime.now(timezone.utc).isoformat(),
         "tags": (tags or job_skills)[:6],
         "snippet": clean_desc[:220],
         "application_url": job.application_url,
+        "platform": dest_info["platform"],
+        "account_required": dest_info["account_required"],
+        "permission_state": dest_info["permission_state"],
+        "automation_allowed": dest_info["automation_allowed"],
         "status": job.status,
         "quality_score": job.quality_score,
         "fraud_confidence": job.fraud_confidence,
@@ -311,8 +417,11 @@ def discover_live_jobs_from_internet(
     query: str = "Python Backend",
     location: str = "India",
     limit: int = 60,
+    max_age: str = "all",  # 24h | 3d | 7d | all
+    category: str = "All",
+    custom_sites: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Fetch 50-100+ latest jobs in parallel from Remotive, Arbeitnow, Jobicy, The Muse, and RemoteOK."""
+    """Fetch latest jobs across 5 parallel APIs + custom Greenhouse/Lever career sites, ranked newest-first."""
     candidate = db.query(CandidateProfile).filter(CandidateProfile.id == "default-candidate").first()
     candidate_skills = [
         "python", "fastapi", "postgresql", "docker", "ai", "sql",
@@ -330,7 +439,7 @@ def discover_live_jobs_from_internet(
     raw_results: list[dict[str, Any]] = []
     errors: list[str] = []
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = [
             pool.submit(_fetch_remotive, query, per_source),
             pool.submit(_fetch_arbeitnow, query_tokens, per_source),
@@ -338,16 +447,27 @@ def discover_live_jobs_from_internet(
             pool.submit(_fetch_themuse, query_tokens, per_source),
             pool.submit(_fetch_remoteok, query_tokens, per_source),
         ]
+        for site in (custom_sites or [])[:4]:
+            if site.strip():
+                futures.append(pool.submit(fetch_custom_career_site, site.strip(), query_tokens, 10))
         for fut in as_completed(futures):
             items, err = fut.result()
             if err:
                 errors.append(err)
             raw_results.extend(items)
 
-    # Deduplicate by URL and persist/score up to limit
+    allowed_buckets = {"24h", "3d", "7d", "older", "unknown"}
+    if max_age == "24h":
+        allowed_buckets = {"24h"}
+    elif max_age == "3d":
+        allowed_buckets = {"24h", "3d"}
+    elif max_age == "7d":
+        allowed_buckets = {"24h", "3d", "7d"}
+
     seen_urls: set[str] = set()
     discovered: list[dict[str, Any]] = []
     source_counts: dict[str, int] = {}
+    category_counts: dict[str, int] = {}
 
     for raw_item in raw_results:
         if len(discovered) >= limit:
@@ -357,25 +477,35 @@ def discover_live_jobs_from_internet(
             continue
         seen_urls.add(u)
         scored_item = _store_and_score_fast(db, raw_item, candidate_skills, target_country)
+        if scored_item["freshness"] not in allowed_buckets:
+            continue
+        if category and category != "All" and scored_item["category"].lower() != category.lower():
+            continue
         discovered.append(scored_item)
         src = scored_item["source"]
         source_counts[src] = source_counts.get(src, 0) + 1
+        cat = scored_item["category"]
+        category_counts[cat] = category_counts.get(cat, 0) + 1
 
-    discovered.sort(key=lambda j: (j["eligible"], j["match_score"], j["quality_score"]), reverse=True)
+    # Section A: Prioritize newest jobs (24h -> 3d -> 7d -> older -> unknown), then eligible & match score
+    discovered.sort(key=lambda j: (j["freshness_rank"], not j["eligible"], -j["match_score"], -j["quality_score"]))
 
     if discovered:
         notifications.emit_notification(
             db,
             event_type="new_high_match",
-            title=f"Discovered {len(discovered)} Latest Internet Jobs",
-            message=f"Screened {len(discovered)} live jobs across {len(source_counts)} sources for '{query}'.",
+            title=f"Discovered {len(discovered)} Latest Jobs",
+            message=f"Ranked newest-first across {len(source_counts)} sources for '{query}'.",
         )
 
     return {
         "query": query,
         "location": location,
+        "max_age": max_age,
+        "category": category,
         "discovered_count": len(discovered),
         "source_counts": source_counts,
+        "category_counts": category_counts,
         "jobs": discovered,
         "linkedin_search_links": build_multi_site_search_links([query, "Backend Engineer"], [location, "Remote"]),
         "errors": errors,
@@ -409,7 +539,7 @@ def _build_autofill_payload(candidate: CandidateProfile, job: JobPosting, doc: D
 
 
 def auto_prepare_eligible_applications(db: Session, job_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Prepare auto-filled application packets for all eligible >=80% jobs."""
+    """Prepare auto-filled application packets for all eligible >=80% jobs, respecting source compliance."""
     candidate = db.query(CandidateProfile).filter(CandidateProfile.id == "default-candidate").first()
     if not candidate:
         candidate = CandidateProfile(id="default-candidate")
@@ -439,8 +569,20 @@ def auto_prepare_eligible_applications(db: Session, job_items: list[dict[str, An
     prepared: list[dict[str, Any]] = []
 
     for job in active_jobs:
+        dest = autonomous_engine.inspect_job_destination(job.application_url, job.company)
         autofill = _build_autofill_payload(candidate, job, doc)
-        if perm["decision"] == "require_approval":
+        if not dest["automation_allowed"]:
+            prepared.append({
+                "job_id": job.id,
+                "title": job.title,
+                "company": job.company,
+                "application_url": job.application_url,
+                "platform": dest["platform"],
+                "permission_state": dest["permission_state"],
+                "status": "human_assisted_only",
+                "autofill_preview": autofill,
+            })
+        elif perm["decision"] == "require_approval":
             req = control_plane.create_approval_request(
                 db, "application_submission", "application_agent", f"{job.title} @ {job.company}", autofill,
                 "Auto-filled from candidate resume profile; awaiting human approval before external submission.",
@@ -450,21 +592,23 @@ def auto_prepare_eligible_applications(db: Session, job_items: list[dict[str, An
                 "title": job.title,
                 "company": job.company,
                 "application_url": job.application_url,
+                "platform": dest["platform"],
+                "permission_state": dest["permission_state"],
                 "status": "pending_approval",
                 "approval_id": req.id,
                 "autofill_preview": autofill,
             })
         else:
-            # In Autonomous mode, queue a Playwright browser execution packet (never silently fake submission!)
             prepared.append({
                 "job_id": job.id,
                 "title": job.title,
                 "company": job.company,
                 "application_url": job.application_url,
+                "platform": dest["platform"],
+                "permission_state": dest["permission_state"],
                 "status": "queued_for_playwright_worker",
                 "resume_version_id": doc.id,
                 "autofill_preview": autofill,
-                "note": "Ready for the Playwright worker to open the company site, fill details, upload resume, and submit.",
             })
 
     return {
