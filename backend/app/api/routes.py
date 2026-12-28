@@ -655,8 +655,31 @@ async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(
 
     scan = security_defence.scan_and_wrap_untrusted_data(extracted_text, source_type="uploaded_resume")
     extracted_profile = resume_autofill.extract_profile_from_resume_text(scan.sanitized_text)
+    profile_saved = False
+    updated_profile = None
     if not scan.injection_detected:
-        resume_autofill.apply_extracted_fields_to_profile(db, extracted_profile)
+        updated_profile = resume_autofill.apply_extracted_fields_to_profile(db, extracted_profile)
+        profile_saved = True
+
+    saved_doc = None
+    try:
+        summary_lines = [
+            f"{extracted_profile.get('full_name') or filename}",
+            " | ".join(p for p in (extracted_profile.get("email"), extracted_profile.get("phone"), extracted_profile.get("linkedin_url")) if p),
+            ", ".join(extracted_profile.get("skills") or []),
+            scan.sanitized_text[:1800],
+        ]
+        saved_doc = document_qa.generate_and_validate_document(
+            db,
+            candidate_id="default-candidate",
+            doc_type="resume",
+            fmt="pdf" if ext == "pdf" else "docx",
+            sections={"Uploaded Resume": "\n".join(ln for ln in summary_lines if ln.strip())},
+            is_original=True,
+        )
+    except Exception:
+        # Never fail screening if doc snapshot generation hits a formatting edge case
+        saved_doc = None
 
     return {
         "ok": True,
@@ -666,6 +689,10 @@ async def api_screen_resume(file: UploadFile = File(...), db: Session = Depends(
         "injection_detected": scan.injection_detected,
         "extracted_skills": extracted_profile["skills"],
         "extracted_profile": extracted_profile,
+        "profile_saved": profile_saved,
+        "updated_profile": updated_profile,
+        "saved_document_id": saved_doc.id if saved_doc else None,
+        "saved_version_num": saved_doc.version_num if saved_doc else None,
         "qa_passed": len(scan.sanitized_text.strip()) > 30 and not scan.injection_detected,
         "preview": scan.sanitized_text[:800],
     }

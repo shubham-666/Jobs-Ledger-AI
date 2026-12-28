@@ -379,9 +379,12 @@ export default function CareerPilotDashboard() {
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || `Resume screening failed (HTTP ${r.status})`);
       setResumeResult(data);
+      await refreshMeta();
       setBanner({
         kind: data.qa_passed ? "ok" : "info",
-        text: `Screened "${data.filename}" — ${data.extracted_skills?.length || 0} skills found, QA: ${data.qa_passed ? "PASSED" : "NEEDS REVIEW"}.`,
+        text: data.injection_detected
+          ? `Screened "${data.filename}" — prompt-injection warning detected, so profile was NOT overwritten.`
+          : `Saved "${data.filename}"${data.saved_version_num ? ` (v${data.saved_version_num})` : ""} & updated Career Profile — ${data.extracted_skills?.length || 0} skills found.`,
       });
     } catch (err: any) {
       const msg = err.message || "Error screening resume. Please upload a valid PDF, DOCX, or TXT file.";
